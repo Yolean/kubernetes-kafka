@@ -29,7 +29,7 @@ The add-ons further down, and [./zookeeper](./zookeeper/) that they connect to, 
 ## Fork
 
 Our only dependency is `kubectl`. Not because we dislike Helm or Operators, but because we think plain manifests make it easier to collaborate.
-If you begin to rely on this kafka setup we recommend you fork, for example to edit [broker config](https://github.com/Yolean/kubernetes-kafka/blob/master/kafka/10broker-config.yml#L47).
+If you begin to rely on this kafka setup we recommend you fork, for example to edit [broker config](https://github.com/Yolean/kubernetes-kafka/blob/main/kafka/10broker-config.yml).
 
 ## Kustomize
 
@@ -57,7 +57,7 @@ resources:
 - github.com/Yolean/kubernetes-kafka/kafka/?ref=v8.0.0
 ```
 
-Then pick and chose from patches our [example variants](https://github.com/Yolean/kubernetes-kafka/tree/master/variants) to tailor your Kafka setup.
+Then pick and chose from patches our [example variants](https://github.com/Yolean/kubernetes-kafka/tree/main/variants) to tailor your Kafka setup.
 
 ## Version history
 
