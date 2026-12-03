@@ -1,17 +1,9 @@
-bases:
-- ../nonroot
-patchesStrategicMerge:
-- native-image-zookeeper.yaml
-patchesJson6902:
-- target:
-    group: apps
-    version: v1
-    kind: StatefulSet
-    name: pzoo
-  path: distroless.yaml
-- target:
-    group: apps
-    version: v1
-    kind: StatefulSet
-    name: zoo
-  path: distroless.yaml
+# Brokers on apache/kafka-native, a GraalVM native image of the same Kafka version:
+# faster start and less memory than the JVM. Upstream calls it experimental,
+# recommended for local testing and development. The init container stays on the
+# JVM image, which has the openssl it needs. Native brokers can't load plugin jars.
+resources:
+- ../rbac-namespace-default
+- ../kafka
+patches:
+- path: native-image-kafka.yaml

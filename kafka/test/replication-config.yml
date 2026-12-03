@@ -17,15 +17,15 @@ data:
     exec 2>&1
     set -e
 
-    kafkacat -L -b $BOOTSTRAP > /tmp/metadata
-    BROKERS=$(cat /tmp/metadata | grep -E ' [0-9]+ brokers:' | awk '{print $1}')
+    BROKERS=$(/opt/kafka/bin/kafka-cluster.sh api-versions --bootstrap-server $BOOTSTRAP | grep -c '(id: ')
     if (( $BROKERS == 1 )); then
       echo "Only one broker; no need to check for >1 replication config."
       exit 0
     fi
 
-    WITH_TWO_OR_MORE=$(cat /tmp/metadata | grep -E ' replicas: [0-9]+,[0-9]+' | wc -l)
-    WITH_ONE=$(cat /tmp/metadata | grep -E ' replicas: [0-9]+, ' | wc -l)
+    /opt/kafka/bin/kafka-topics.sh --bootstrap-server $BOOTSTRAP --describe > /tmp/topics
+    WITH_TWO_OR_MORE=$(grep -cE 'Replicas: [0-9]+,[0-9]+' /tmp/topics || true)
+    WITH_ONE=$(grep -cE 'Replicas: [0-9]+[[:space:]]' /tmp/topics || true)
     if (( $WITH_TWO_OR_MORE == 0 )); then
       echo "No partitions have >1 replica, so this is probably normal."
       exit 0
@@ -65,12 +65,14 @@ spec:
     spec:
       containers:
       - name: testcase
-        image: solsson/kafkacat@sha256:b32eedf936f3cde44cd164ddc77dfcf7565a8af4e357ff6de1abe4389ca530c9
+        image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
         env:
         - name: BOOTSTRAP
           value: bootstrap.kafka:9092
         - name: MAX_SINGLE_REPLICA_PARTITIONS
           value: "0"
+        - name: KAFKA_HEAP_OPTS
+          value: -Xmx64m
         command:
         - /bin/bash
         - -e
@@ -83,6 +85,8 @@ spec:
             - /test/test.sh
           initialDelaySeconds: 30
           periodSeconds: 60
+          # Two runs of the JVM tools
+          timeoutSeconds: 30
         livenessProbe:
           exec:
             command:
