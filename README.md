@@ -14,10 +14,13 @@ To quote [@arthurk](https://github.com/Yolean/kubernetes-kafka/issues/82#issueco
 We suggest you `apply -f` manifests in the following order:
  * [namespace](./00-namespace.yml)
  * [./rbac-namespace-default](./rbac-namespace-default/)
- * [./zookeeper](./zookeeper/)
  * [./kafka](./kafka/)
 
 That'll give you client "bootstrap" `bootstrap.kafka.svc.cluster.local:9092`.
+
+Since v8 Kafka runs in [KRaft](https://kafka.apache.org/44/operations/kraft/) mode, without ZooKeeper, on the official [apache/kafka](https://hub.docker.com/r/apache/kafka) image. See [./kafka](./kafka/) for how it's configured and [./native](./native/) for brokers on [apache/kafka-native](https://hub.docker.com/r/apache/kafka-native).
+
+The add-ons further down, and [./zookeeper](./zookeeper/) that they connect to, are from the ZooKeeper era and haven't been ported to v8 yet.
 
 ## Fork
 
@@ -35,20 +38,19 @@ Variants also include examples of how to configure volumes for GKE, AWS and AKS 
 
 ```
 kubectl create namespace kafka && \
-kubectl apply -k github.com/Yolean/kubernetes-kafka/variants/dev-small/?ref=v6.0.3
+kubectl apply -k github.com/Yolean/kubernetes-kafka/variants/dev-small/?ref=v8.0.0
 ```
 
-When all pods are Ready, test with for example `kafkacat -b localhost:9094 -L` over `kubectl -n kafka port-forward kafka-0 9094`.
+When all pods are Ready, test with for example `bin/kafka-topics.sh --bootstrap-server localhost:9094 --list` from a [Kafka distribution](https://kafka.apache.org/downloads) over `kubectl -n kafka port-forward kafka-0 9094`.
 
 ### Maintaining your own kustomization
 
 Start your variant as a new folder in your choice of version control, with a base `kustomization.yaml` pointing to a tag or revision in this repository:
 
 ```
-bases:
-- github.com/Yolean/kubernetes-kafka/rbac-namespace-default/?ref=60d01b5
-- github.com/Yolean/kubernetes-kafka/kafka/?ref=60d01b5
-- github.com/Yolean/kubernetes-kafka/zookeeper/?ref=60d01b5
+resources:
+- github.com/Yolean/kubernetes-kafka/rbac-namespace-default/?ref=v8.0.0
+- github.com/Yolean/kubernetes-kafka/kafka/?ref=v8.0.0
 ```
 
 Then pick and chose from patches our [example variants](https://github.com/Yolean/kubernetes-kafka/tree/master/variants) to tailor your Kafka setup.
@@ -57,6 +59,7 @@ Then pick and chose from patches our [example variants](https://github.com/Yolea
 
 | tag    | k8s ≥ | highlights  |
 | ------ | ----- | ----------- |
+| v8.0.0 | 1.25+ | Breaking: Kafka 4.4.0 in KRaft mode, no ZooKeeper, on the official apache/kafka images. A new cluster: brokers can't start from v7 data |
 | v7.0.0 | 1.15+ | [Breaking](https://github.com/Yolean/kubernetes-kafka/pull/311#issuecomment-657181714) with [nonroot](./nonroot/) and [native](./native/) bases |
 | v6.0.x | 1.13+ | Kafka [2.4.0](https://github.com/Yolean/kubernetes-kafka/pull/297) + [standard storage class](https://github.com/Yolean/kubernetes-kafka/pull/294) |
 | v6.0.0 | 1.11+ | Kafka 2.2.0 + `apply -k` (kubectl 1.14+) + [#270](https://github.com/Yolean/kubernetes-kafka/pull/270) |

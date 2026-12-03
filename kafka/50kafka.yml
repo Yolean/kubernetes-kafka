@@ -1,3 +1,8 @@
+# KRaft brokers in combined mode: every pod is both broker and controller,
+# with a static quorum. The voter list must name every pod, so a variant that
+# changes replicas also sets KAFKA_CONTROLLER_QUORUM_VOTERS (see ../variants).
+# A dynamic quorum (KIP-853), where replicas can change, needs the image's
+# STORAGE_FORMAT_ARGS from Kafka 4.5.0 (https://issues.apache.org/jira/browse/KAFKA-21277).
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -10,17 +15,27 @@ spec:
   replicas: 3
   updateStrategy:
     type: RollingUpdate
+  # A restarted cluster needs a majority of its controllers before any broker is ready
   podManagementPolicy: Parallel
   template:
     metadata:
       labels:
         app: kafka
-      annotations:
     spec:
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: 60
+      # The image turns every KAFKA_* env var into a broker property,
+      # which would include service links for any Service named kafka-something
+      enableServiceLinks: false
+      securityContext:
+        # appuser in the apache/kafka images
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
       initContainers:
       - name: init-config
-        image: solsson/kafka:initutils@sha256:8988aca5b34feabe8d7d4e368f74b2ede398f692c7e99a38b262a938d475812c
+        # The JVM image, also in ../native, because the native image has no openssl
+        image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
         env:
         - name: NODE_NAME
           valueFrom:
@@ -35,72 +50,84 @@ spec:
             fieldRef:
               fieldPath: metadata.namespace
         command: ['/bin/bash', '/etc/kafka-configmap/init.sh']
+        resources:
+          requests:
+            cpu: 10m
+            memory: 10Mi
+          limits:
+            memory: 50Mi
         volumeMounts:
         - name: configmap
           mountPath: /etc/kafka-configmap
-        - name: config
-          mountPath: /etc/kafka
-        - name: extensions
-          mountPath: /opt/kafka/libs/extensions
+        - name: pod-env
+          mountPath: /etc/kafka/pod
       containers:
       - name: broker
-        image: solsson/kafka:2.5.1@sha256:5c52620bd8e1bcd47805eb8ca285843168e1684aa27f1ae11ce330c3e12f6b0c
+        image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+        command:
+        - /bin/bash
+        - -ec
+        - . /etc/kafka/pod/env && exec /etc/kafka/docker/run
         env:
-        - name: POD_NAME
-          valueFrom:
-            fieldRef:
-              fieldPath: metadata.name
-        - name: POD_NAMESPACE
-          valueFrom:
-            fieldRef:
-              fieldPath: metadata.namespace
-        - name: CLASSPATH
-          value: /opt/kafka/libs/extensions/*
-        - name: KAFKA_LOG4J_OPTS
-          value: -Dlog4j.configuration=file:/etc/kafka/log4j.properties
+        # Stored in each broker's meta.properties when its storage is formatted.
+        # Set your own for each cluster, using kafka-storage.sh random-uuid.
+        - name: CLUSTER_ID
+          value: eAY5rc0mTwiN7okQt3CW3Q
+        # Settings that depend on the number of brokers
+        - name: KAFKA_CONTROLLER_QUORUM_VOTERS
+          value: 0@kafka-0.kafka:9093,1@kafka-1.kafka:9093,2@kafka-2.kafka:9093
+        - name: KAFKA_DEFAULT_REPLICATION_FACTOR
+          value: "3"
+        - name: KAFKA_MIN_INSYNC_REPLICAS
+          value: "2"
+        - name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR
+          value: "3"
+        - name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR
+          value: "3"
+        - name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR
+          value: "2"
+        - name: KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR
+          value: "3"
+        - name: KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR
+          value: "2"
+        # Not KAFKA_ prefixed, so not a broker property; read by kafka-run-class.sh
         - name: JMX_PORT
           value: "5555"
         ports:
         - name: inside
           containerPort: 9092
+        - name: controller
+          containerPort: 9093
         - name: outside
           containerPort: 9094
         - name: jmx
           containerPort: 5555
-        command:
-        - ./bin/kafka-server-start.sh
-        - /etc/kafka/server.properties.$(POD_NAME)
-        lifecycle:
-          preStop:
-            exec:
-             command: ["sh", "-ce", "kill -s TERM 1; while $(kill -0 1 2>/dev/null); do sleep 1; done"]
         resources:
           requests:
             cpu: 100m
             memory: 100Mi
-          limits:
-            # This limit was intentionally set low as a reminder that
-            # the entire Yolean/kubernetes-kafka is meant to be tweaked
-            # before you run production workloads
-            memory: 600Mi
         readinessProbe:
           tcpSocket:
             port: 9092
           timeoutSeconds: 1
         volumeMounts:
+        # The image's entrypoint reads server.properties and log4j2.yaml from here
+        - name: configmap
+          mountPath: /mnt/shared/config
+        # ... and writes the final config here
         - name: config
-          mountPath: /etc/kafka
+          mountPath: /opt/kafka/config
+        - name: pod-env
+          mountPath: /etc/kafka/pod
         - name: data
           mountPath: /var/lib/kafka/data
-        - name: extensions
-          mountPath: /opt/kafka/libs/extensions
       volumes:
       - name: configmap
         configMap:
           name: broker-config
       - name: config
         emptyDir: {}
-      - name: extensions
+      - name: pod-env
         emptyDir: {}
   volumeClaimTemplates:
   - metadata:

@@ -9,7 +9,10 @@ metadata:
 spec:
   publishNotReadyAddresses: true
   ports:
-  - port: 9092
+  - name: inside
+    port: 9092
+  - name: controller
+    port: 9093
   # [podname].broker.kafka.svc.cluster.local
   clusterIP: None
   selector:

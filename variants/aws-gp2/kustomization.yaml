@@ -1,7 +1,6 @@
-bases:
-- ../scale-3-5
 resources:
+- ../../rbac-namespace-default
+- ../../kafka
 - aws-storageclass-broker-gp2.yaml
-- aws-storageclass-zookeeper-gp2.yaml 
-patchesStrategicMerge:
-- volume-claims.yaml
+patches:
+- path: volume-claims.yaml

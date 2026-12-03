@@ -1,0 +1,18 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+spec:
+  template:
+    spec:
+      containers:
+      - name: broker
+        image: apache/kafka-native:4.4.0@sha256:11fde816adf384402de9f3e57aeaf2c3722ba0671610247817688d07441714b4
+        env:
+        # Runtime options for the native executable, as it ignores KAFKA_HEAP_OPTS and JMX_PORT
+        - name: KAFKA_OPTS
+          value: -Xmx512m
+        resources:
+          requests:
+            cpu: 10m
+            memory: 200Mi
