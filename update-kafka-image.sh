@@ -11,6 +11,6 @@ case "$IMAGE" in
 esac
 
 # Keep apache/kafka and apache/kafka-native at the same Kafka version
-for F in kafka/*.yml kafka/test/*.yml native/*.yaml; do
+for F in kafka/*.yml kafka/test/*.yml native/*.yaml tls/*.yaml prometheus/*.yaml; do
   sed "s|image: $PATTERN.*|image: $IMAGE|" "$F" > "$F.tmp" && mv "$F.tmp" "$F"
 done

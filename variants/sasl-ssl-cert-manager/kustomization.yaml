@@ -1,0 +1,12 @@
+# Clients authenticate with SCRAM over TLS on 9095, brokers and controllers with mutual TLS,
+# certificates from cert-manager, for the namespace kafka. Clients without authentication
+# keep PLAINTEXT on 9092 until a patch sets PLAINTEXT_LISTENER=false, see ../../kafka/README.md.
+resources:
+- ../../rbac-namespace-default
+- ../../kafka
+- certificates.yaml
+components:
+- ../../tls
+- ../../client-sasl
+patches:
+- path: kafka.yaml

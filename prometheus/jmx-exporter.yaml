@@ -1,0 +1,52 @@
+kind: ConfigMap
+metadata:
+  name: jmx-exporter
+apiVersion: v1
+data:
+  # Runs in the jmx-exporter-agent init container: downloads the agent's jar, checks its
+  # sha256, and adds the agent to the broker's KAFKA_OPTS in the env file from init-config.
+  # Only the broker process gets the agent, not the admin tools that kubectl exec runs.
+  # When the download fails the broker starts without the agent, so monitoring can't keep
+  # Kafka down. Its metrics endpoint is then missing, which a scrape shows.
+  #
+  # Envs, optional: JMX_EXPORTER_URL with JMX_EXPORTER_SHA256, for example for a mirror
+  agent.sh: |-
+    #!/bin/bash
+    set -eo pipefail
+
+    VERSION=1.7.0
+    URL=${JMX_EXPORTER_URL:-https://github.com/prometheus/jmx_exporter/releases/download/$VERSION/jmx_prometheus_javaagent-$VERSION.jar}
+    SHA256=${JMX_EXPORTER_SHA256:-0ad843261c567d1924a017d542e14c40f2afff523d940c25ee000742fde4b3a9}
+    JAR=/opt/jmx-exporter/jmx_prometheus_javaagent.jar
+    PORT=5556
+
+    [ -f /etc/kafka/pod/env ] || { echo "No /etc/kafka/pod/env: this must run after init-config" >&2; exit 1; }
+    if wget -q -O "$JAR.download" "$URL" && [ "$(sha256sum "$JAR.download" | cut -d' ' -f1)" = "$SHA256" ]; then
+      mv "$JAR.download" "$JAR"
+      echo "export KAFKA_OPTS=\"\${KAFKA_OPTS:+\$KAFKA_OPTS }-javaagent:$JAR=$PORT:/etc/jmx-exporter/config.yaml\"" \
+        | tee -a /etc/kafka/pod/env
+    else
+      rm -f "$JAR.download"
+      echo "No JMX exporter agent: the download of $URL failed or didn't match sha256 $SHA256" >&2
+    fi
+
+  # https://prometheus.github.io/jmx_exporter/1.7.0/ for the format. Without rules each
+  # attribute is named domain_type_attribute, without a _total suffix, with the MBean's other
+  # keys as labels: failed-authentication-total of
+  # kafka.server:type=socket-server-metrics,listener=CLIENT,networkProcessor=3 is
+  # kafka_server_socket_server_metrics_failed_authentication{listener="CLIENT",networkprocessor="3"}.
+  # The agent also exports the JVM's own metrics, jvm_*.
+  config.yaml: |-
+    lowercaseOutputName: true
+    lowercaseOutputLabelNames: true
+    includeObjectNames:
+    # Authentication, per listener
+    - kafka.server:type=socket-server-metrics,*
+    # The authorizer's, such as kafka_server_plugins_authorization_denied_rate_per_minute
+    - kafka.server:type=plugins,*
+    - kafka.server:type=BrokerTopicMetrics,*
+    - kafka.server:type=ReplicaManager,*
+    - kafka.server:type=KafkaRequestHandlerPool,*
+    - kafka.network:type=SocketServer,*
+    - kafka.controller:type=KafkaController,*
+    - kafka.server:type=raft-metrics,*

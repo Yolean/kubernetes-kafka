@@ -1,0 +1,14 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+spec:
+  template:
+    spec:
+      containers:
+      - name: broker
+        env:
+        # Brokers verify the controllers' names against the certificate, so the voters are
+        # named by the FQDN it covers
+        - name: KAFKA_CONTROLLER_QUORUM_VOTERS
+          value: 0@kafka-0.kafka.kafka.svc.cluster.local:9093,1@kafka-1.kafka.kafka.svc.cluster.local:9093,2@kafka-2.kafka.kafka.svc.cluster.local:9093

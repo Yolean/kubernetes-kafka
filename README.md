@@ -18,6 +18,10 @@ We suggest you `apply -f` manifests in the following order:
 
 That'll give you client "bootstrap" `bootstrap.kafka.svc.cluster.local:9092`.
 
+Brokers replicate over the `INTERNAL` listener on 9091, not 9092: see [upgrading a cluster that replicates over PLAINTEXT](./kafka/README.md#upgrading-a-cluster-that-replicates-over-plaintext) before a rolling update from an earlier v8 revision.
+
+Clients that authenticate with SASL SCRAM on 9095, TLS with certificates from cert-manager, mutual TLS between brokers and the JMX exporter are options, see [./kafka](./kafka/README.md#options).
+
 Since v8 Kafka runs in [KRaft](https://kafka.apache.org/44/operations/kraft/) mode, without ZooKeeper, on the official [apache/kafka](https://hub.docker.com/r/apache/kafka) image. See [./kafka](./kafka/) for how it's configured and [./native](./native/) for brokers on [apache/kafka-native](https://hub.docker.com/r/apache/kafka-native).
 
 The add-ons further down, and [./zookeeper](./zookeeper/) that they connect to, are from the ZooKeeper era and haven't been ported to v8 yet.
@@ -75,10 +79,9 @@ Then pick and chose from patches our [example variants](https://github.com/Yolea
 ## Monitoring
 
 Have a look at:
- * [./prometheus](./prometheus/)
+ * [./prometheus](./prometheus/), the JMX exporter as a Java agent
+ * [./kminion](./kminion/)
  * [./linkedin-burrow](./linkedin-burrow/)
- * [./consumers-prometheus](./consumers-prometheus/)
- * [or plain JMX](https://github.com/Yolean/kubernetes-kafka/pull/96)
  * what's happening in the [monitoring](https://github.com/Yolean/kubernetes-kafka/labels/monitoring) label.
  * Note that this repo is intentionally light on [automation](https://github.com/Yolean/kubernetes-kafka/labels/automation). We think every SRE team must build the operational knowledge first. But there is an example of a [Cruise Control](./cruise-control/) setup.
 

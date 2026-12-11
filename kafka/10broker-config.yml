@@ -6,6 +6,22 @@ data:
   # Runs in the init-config container. Writes this pod's part of the broker config
   # as KAFKA_* env to /etc/kafka/pod/env, which the broker container sources before
   # the image's own entrypoint turns KAFKA_* env into server.properties entries.
+  # Its listeners, advertised.listeners and listener.security.protocol.map therefore
+  # override any set as env on the broker container.
+  #
+  # Listeners:
+  #  - INTERNAL on 9091: replication between brokers, and admin tools inside a broker pod
+  #  - CONTROLLER on 9093: the KRaft quorum
+  #  - PLAINTEXT on 9092: clients without authentication, unless PLAINTEXT_LISTENER=false
+  #  - CLIENT on 9095, with CLIENT_LISTENER=true: clients that authenticate with SASL SCRAM-SHA-512
+  #  - OUTSIDE on 9094, with OUTSIDE_HOST or OUTSIDE_NODE_ADDRESS_TYPE, see below
+  # When the broker certificate is mounted at TLS_DIR (see ../tls), INTERNAL and CONTROLLER are
+  # SSL and require a client certificate signed by its CA, and CLIENT is SASL_SSL.
+  # Without it they are PLAINTEXT, and CLIENT is SASL_PLAINTEXT.
+  # It also writes /etc/kafka/pod/internal-client.properties, the client config for INTERNAL,
+  # for admin tools in the broker container:
+  #   kafka-topics.sh --bootstrap-server $(hostname -f):9091 \
+  #     --command-config /etc/kafka/pod/internal-client.properties --list
   #
   # With RBAC from ../rbac-namespace-default it also:
   #  - sets broker.rack from the node's topology.kubernetes.io/zone label
@@ -13,8 +29,11 @@ data:
   # Without RBAC those steps log a message and the broker starts anyway.
   #
   # Envs to set on this container, all optional:
-  #  - ADVERTISE_ADDR: host to advertise for the PLAINTEXT listener, default the pod's FQDN,
-  #    for example value: $(POD_NAME).kafka.$(POD_NAMESPACE).custom.cluster.dns
+  #  - ADVERTISE_ADDR: host to advertise for the PLAINTEXT, INTERNAL and CLIENT listeners,
+  #    default the pod's FQDN, for example value: $(POD_NAME).kafka.$(POD_NAMESPACE).custom.cluster.dns
+  #  - CLIENT_LISTENER: true adds the CLIENT listener, see ../client-sasl
+  #  - PLAINTEXT_LISTENER: false removes the PLAINTEXT listener
+  #  - TLS_DIR: where the broker certificate Secret is mounted, default /etc/kafka/tls
   #  - OUTSIDE_HOST, or OUTSIDE_NODE_ADDRESS_TYPE (InternalIP, ExternalIP) to take it from the node:
   #    adds an OUTSIDE listener on container port 9094, advertised at OUTSIDE_HOST:OUTSIDE_PORT
   #  - OUTSIDE_PORT: default 32400 + broker id, matching ../outside-services
@@ -23,6 +42,9 @@ data:
     set -eo pipefail
 
     ENV_FILE=/etc/kafka/pod/env
+    CLIENT_CONFIG=/etc/kafka/pod/internal-client.properties
+    KEYSTORES_FILE=/etc/kafka/pod/keystores
+    TLS_DIR=${TLS_DIR:-/etc/kafka/tls}
     SA=/var/run/secrets/kubernetes.io/serviceaccount
 
     NODE_ID=${HOSTNAME##*-}
@@ -52,8 +74,38 @@ data:
     }
 
     ADVERTISE_ADDR=${ADVERTISE_ADDR:-$(hostname -f)}
-    LISTENERS="PLAINTEXT://:9092,CONTROLLER://:9093"
-    ADVERTISED_LISTENERS="PLAINTEXT://$ADVERTISE_ADDR:9092"
+
+    # The certificate Secret is cert-manager's, with additionalOutputFormats CombinedPEM:
+    # tls-combined.pem is the PKCS#8 key and the chain, Kafka's PEM key store as it is.
+    TLS=false
+    if [ -f "$TLS_DIR/tls-combined.pem" ] && [ -f "$TLS_DIR/ca.crt" ]; then
+      TLS=true
+    elif [ -d "$TLS_DIR" ]; then
+      echo "$TLS_DIR needs tls-combined.pem and ca.crt, see TLS in kafka/README.md" >&2
+      exit 1
+    fi
+    INTERNAL_PROTOCOL=PLAINTEXT
+    [ "$TLS" = false ] || INTERNAL_PROTOCOL=SSL
+
+    case "${PLAINTEXT_LISTENER:-true}" in true|false) ;; *) echo "PLAINTEXT_LISTENER must be true or false" >&2; exit 1 ;; esac
+    case "${CLIENT_LISTENER:-false}" in true|false) ;; *) echo "CLIENT_LISTENER must be true or false" >&2; exit 1 ;; esac
+
+    LISTENERS="INTERNAL://:9091,CONTROLLER://:9093"
+    ADVERTISED_LISTENERS="INTERNAL://$ADVERTISE_ADDR:9091"
+    PROTOCOLS="INTERNAL:$INTERNAL_PROTOCOL,CONTROLLER:$INTERNAL_PROTOCOL,PLAINTEXT:PLAINTEXT,OUTSIDE:PLAINTEXT"
+    if [ "$PLAINTEXT_LISTENER" != false ]; then
+      LISTENERS="PLAINTEXT://:9092,$LISTENERS"
+      ADVERTISED_LISTENERS="PLAINTEXT://$ADVERTISE_ADDR:9092,$ADVERTISED_LISTENERS"
+    fi
+    CLIENT_PROTOCOL=""
+    if [ "$CLIENT_LISTENER" = true ]; then
+      CLIENT_PROTOCOL=SASL_PLAINTEXT
+      [ "$TLS" = false ] || CLIENT_PROTOCOL=SASL_SSL
+      LISTENERS="$LISTENERS,CLIENT://:9095"
+      ADVERTISED_LISTENERS="$ADVERTISED_LISTENERS,CLIENT://$ADVERTISE_ADDR:9095"
+      PROTOCOLS="$PROTOCOLS,CLIENT:$CLIENT_PROTOCOL"
+    fi
+
     LABELS="\"kafka-broker-id\":\"$NODE_ID\""
     ANNOTATIONS=""
     RACK=""
@@ -93,13 +145,99 @@ data:
         || echo "Failed to label $POD_NAMESPACE.$POD_NAME - RBAC issue?"
     fi
 
+    # The image turns KAFKA_A_B___C into a.b-c
+    prop() {
+      printf 'export KAFKA_%s=%q\n' "$1" "$2"
+    }
+    # Key stores the tls-reload container reloads, by listener
+    RELOADABLE=""
     {
-      printf 'export KAFKA_NODE_ID=%q\n' "$NODE_ID"
-      printf 'export KAFKA_LISTENERS=%q\n' "$LISTENERS"
-      printf 'export KAFKA_ADVERTISED_LISTENERS=%q\n' "$ADVERTISED_LISTENERS"
-      [ -z "$RACK" ] || printf 'export KAFKA_BROKER_RACK=%q\n' "$RACK"
+      prop NODE_ID "$NODE_ID"
+      prop LISTENERS "$LISTENERS"
+      prop ADVERTISED_LISTENERS "$ADVERTISED_LISTENERS"
+      prop LISTENER_SECURITY_PROTOCOL_MAP "$PROTOCOLS"
+      [ -z "$RACK" ] || prop BROKER_RACK "$RACK"
+      if [ "$TLS" = true ]; then
+        # Brokers and controllers present the broker certificate as servers and as clients,
+        # and accept only peers with a certificate from the same CA. The principal is the
+        # certificate's subject, such as User:CN=kafka-broker.
+        for L in INTERNAL CONTROLLER; do
+          prop "LISTENER_NAME_${L}_SSL_KEYSTORE_TYPE" PEM
+          prop "LISTENER_NAME_${L}_SSL_KEYSTORE_LOCATION" "$TLS_DIR/tls-combined.pem"
+          prop "LISTENER_NAME_${L}_SSL_TRUSTSTORE_TYPE" PEM
+          prop "LISTENER_NAME_${L}_SSL_TRUSTSTORE_LOCATION" "$TLS_DIR/ca.crt"
+          prop "LISTENER_NAME_${L}_SSL_CLIENT_AUTH" required
+        done
+        RELOADABLE="internal controller"
+      fi
+      if [ -n "$CLIENT_PROTOCOL" ]; then
+        prop LISTENER_NAME_CLIENT_SASL_ENABLED_MECHANISMS SCRAM-SHA-512
+        prop LISTENER_NAME_CLIENT_SCRAM___SHA___512_SASL_JAAS_CONFIG 'org.apache.kafka.common.security.scram.ScramLoginModule required;'
+      fi
+      if [ "$CLIENT_PROTOCOL" = SASL_SSL ]; then
+        prop LISTENER_NAME_CLIENT_SSL_KEYSTORE_TYPE PEM
+        prop LISTENER_NAME_CLIENT_SSL_KEYSTORE_LOCATION "$TLS_DIR/tls-combined.pem"
+        RELOADABLE="client $RELOADABLE"
+      fi
     } > "$ENV_FILE"
     cat "$ENV_FILE"
+
+    if [ "$TLS" = true ]; then
+      printf '%s\n' \
+        security.protocol=SSL \
+        ssl.keystore.type=PEM \
+        "ssl.keystore.location=$TLS_DIR/tls-combined.pem" \
+        ssl.truststore.type=PEM \
+        "ssl.truststore.location=$TLS_DIR/ca.crt" > "$CLIENT_CONFIG"
+    else
+      echo security.protocol=PLAINTEXT > "$CLIENT_CONFIG"
+    fi
+    for L in $RELOADABLE; do
+      echo "listener.name.$L.ssl.keystore.location=$TLS_DIR/tls-combined.pem"
+    done > "$KEYSTORES_FILE"
+
+  # Runs in the tls-reload container that ../tls adds. Kafka reads a listener's key store
+  # when it starts, and again only when an AlterConfigs sets the listener's
+  # ssl.keystore.location, even to the path it already has. When the kubelet updates the
+  # mounted certificate, after cert-manager renewed it, this sends that AlterConfigs for the
+  # key stores that init.sh listed in /etc/kafka/pod/keystores, to its own broker, over
+  # INTERNAL with the certificate itself. New connections get the new certificate;
+  # established ones keep theirs. It also sends one when it starts, as the certificate may
+  # have changed while it wasn't running, so each broker has these as dynamic configs.
+  # A renewed certificate must have the same subject and names: Kafka refuses others
+  # (ssl.allow.dn.changes, ssl.allow.san.changes), and those take a broker restart.
+  #
+  # Envs, optional: TLS_DIR as for init.sh, RELOAD_INTERVAL_SECONDS (default 60) between checks
+  tls-reload.sh: |-
+    #!/bin/bash
+    set -eo pipefail
+
+    TLS_DIR=${TLS_DIR:-/etc/kafka/tls}
+    INTERVAL=${RELOAD_INTERVAL_SECONDS:-60}
+    NODE_ID=${HOSTNAME##*-}
+    BOOTSTRAP=$(hostname -f):9091
+    CONFIGS=$(paste -sd, /etc/kafka/pod/keystores)
+    [ -n "$CONFIGS" ] || { echo "No key stores in /etc/kafka/pod/keystores: is the certificate mounted in init-config?" >&2; exit 1; }
+
+    # Exits at once when the pod stops, as sleep runs in the background
+    trap 'exit 0' TERM INT
+    LAST=""
+    while true; do
+      # Empty while the kubelet swaps the files, then the next check sees the change
+      SUM=$(sha256sum "$TLS_DIR/tls-combined.pem" | cut -d' ' -f1) || SUM=""
+      if [ -n "$SUM" ] && [ "$SUM" != "$LAST" ]; then
+        if /opt/kafka/bin/kafka-configs.sh --bootstrap-server "$BOOTSTRAP" \
+            --command-config /etc/kafka/pod/internal-client.properties \
+            --alter --entity-type brokers --entity-name "$NODE_ID" --add-config "$CONFIGS"; then
+          echo "$(date -Iseconds) Reloaded tls-combined.pem with sha256 $SUM: $CONFIGS"
+          LAST=$SUM
+        else
+          echo "$(date -Iseconds) Reload failed, next attempt in ${INTERVAL}s" >&2
+        fi
+      fi
+      sleep "$INTERVAL" &
+      wait $!
+    done
 
   # The broker container mounts this ConfigMap at /mnt/shared/config, where the image's
   # entrypoint reads server.properties and log4j2.yaml. It appends every KAFKA_* env var
@@ -111,9 +249,9 @@ data:
     # Each pod is both broker and controller (combined mode)
     process.roles=broker,controller
     controller.listener.names=CONTROLLER
-    inter.broker.listener.name=PLAINTEXT
-    listener.security.protocol.map=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,OUTSIDE:PLAINTEXT,SSL:SSL,SASL_PLAINTEXT:SASL_PLAINTEXT,SASL_SSL:SASL_SSL
-    # node.id, listeners, advertised.listeners and broker.rack come from init.sh,
+    inter.broker.listener.name=INTERNAL
+    # node.id, listeners, advertised.listeners, listener.security.protocol.map,
+    # the listeners' TLS and SASL settings and broker.rack come from init.sh,
     # controller.quorum.voters from 50kafka.yml
 
     ############################# Log Basics #############################

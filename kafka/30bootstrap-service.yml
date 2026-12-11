@@ -5,6 +5,7 @@ metadata:
   name: bootstrap
 spec:
   ports:
-  - port: 9092
+  - name: inside
+    port: 9092
   selector:
     app: kafka
