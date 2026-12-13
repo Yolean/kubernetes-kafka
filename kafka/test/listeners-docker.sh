@@ -155,11 +155,18 @@ start_brokers() {
 
   step "Init containers and brokers"
   for N in 0 1 2; do
+    # kafka-2's hostname -f is outside the certificate, and it advertises a name inside
+    local domain=$DOMAIN
+    local -a advertise=()
+    if [ $advertise_2 = true ] && [ $N = 2 ]; then
+      domain=pod.test
+      advertise=(-e ADVERTISE_ADDR=kafka-2.$DOMAIN)
+    fi
     volume_empty pod-$N
     # The data volumeClaimTemplate, kept when a mode starts the brokers again
     docker volume inspect $PREFIX-data-$N >/dev/null 2>&1 || volume_empty data-$N
     local -a jmx_mount=()
-    docker run --rm --name $PREFIX-init-$N --hostname kafka-$N --domainname $DOMAIN --network $NET \
+    docker run --rm --name $PREFIX-init-$N --hostname kafka-$N --domainname $domain --network $NET "${advertise[@]}" \
       -e CLIENT_LISTENER=$client_listener -e PLAINTEXT_LISTENER=$plaintext_listener \
       -v $PREFIX-configmap:/etc/kafka-configmap:ro -v $PREFIX-pod-$N:/etc/kafka/pod "${tls_mount[@]}" \
       --entrypoint /bin/bash "$IMAGE" /etc/kafka-configmap/init.sh > "$WORK/init-$N.log"
@@ -174,7 +181,7 @@ start_brokers() {
       jmx_mount=(-v $PREFIX-jmx-config:/etc/jmx-exporter:ro -v $PREFIX-jmx-agent-$N:/opt/jmx-exporter)
     fi
     # As 50kafka.yml, with $voters: this base's, or by the FQDN that the certificate names
-    docker run -d --name $PREFIX-kafka-$N --hostname kafka-$N --domainname $DOMAIN --network $NET \
+    docker run -d --name $PREFIX-kafka-$N --hostname kafka-$N --domainname $domain --network $NET \
       --network-alias kafka-$N.$DOMAIN --network-alias kafka-$N.kafka --network-alias $BOOTSTRAP_HOST \
       -v $PREFIX-data-$N:/var/lib/kafka/data --tmpfs /opt/kafka/config:uid=1000,gid=1000 \
       -v $PREFIX-configmap:/mnt/shared/config:ro -v $PREFIX-pod-$N:/etc/kafka/pod:ro "${tls_mount[@]}" "${jmx_mount[@]}" \
@@ -207,7 +214,7 @@ start_brokers() {
 }
 
 run_mode() {
-  local voters=$FQDN_VOTERS n isr client_listener=false plaintext_listener=true tls=false jmx=false
+  local voters=$FQDN_VOTERS n isr client_listener=false plaintext_listener=true tls=false jmx=false advertise_2=false
   local -a authorizer=()
   case $MODE in
     plaintext) ;;
@@ -217,7 +224,7 @@ run_mode() {
       ;;
     plaintext-to-tls) ;;
     sasl-ssl)
-      client_listener=true plaintext_listener=false tls=true jmx=true
+      client_listener=true plaintext_listener=false tls=true jmx=true advertise_2=true
       authorizer=(-e KAFKA_AUTHORIZER_CLASS_NAME=org.apache.kafka.metadata.authorizer.StandardAuthorizer -e 'KAFKA_SUPER_USERS=User:CN=kafka-broker;User:admin')
       ;;
     *) echo "Unknown mode $MODE" >&2; exit 1 ;;
@@ -248,6 +255,14 @@ run_mode() {
     fail "the image's configure script saw a listener named SSL or SASL_*"
   fi
   echo "  listener.security.protocol.map: $(docker logs $PREFIX-kafka-0 2>&1 | grep -m1 'listener.security.protocol.map =' | sed 's/.*= //')"
+  if [ $advertise_2 = true ]; then
+    local fqdn bootstrap
+    fqdn=$(docker exec $PREFIX-kafka-2 hostname -f)
+    bootstrap=$(docker exec $PREFIX-kafka-2 cat /etc/kafka/pod/internal-bootstrap)
+    [ "$bootstrap" = kafka-2.$DOMAIN:9091 ] && [ "$fqdn" != kafka-2.$DOMAIN ] \
+      && pass "kafka-2 with ADVERTISE_ADDR: internal-bootstrap $bootstrap, hostname -f $fqdn" \
+      || fail "kafka-2 with ADVERTISE_ADDR: internal-bootstrap $bootstrap, hostname -f $fqdn"
+  fi
 
   step "Listening ports"
   local expected="9091 9093"
@@ -290,7 +305,7 @@ run_mode() {
   admin kafka-metadata-quorum.sh describe --status > "$WORK/quorum.txt" 2>&1 \
     && pass "quorum over INTERNAL: $(grep -E 'CurrentVoters' "$WORK/quorum.txt" | tr -s ' ' | cut -c1-120)" \
     || { cat "$WORK/quorum.txt"; fail "kafka-metadata-quorum.sh over INTERNAL"; }
-  docker exec $PREFIX-kafka-0 bash -c "/opt/kafka/bin/kafka-metadata-quorum.sh --bootstrap-controller \$(hostname -f):9093 --command-config /etc/kafka/pod/internal-client.properties describe --status" > "$WORK/quorum.txt" 2>&1 \
+  docker exec $PREFIX-kafka-0 bash -c "/opt/kafka/bin/kafka-metadata-quorum.sh --bootstrap-controller kafka-0.$DOMAIN:9093 --command-config /etc/kafka/pod/internal-client.properties describe --status" > "$WORK/quorum.txt" 2>&1 \
     && pass "quorum over CONTROLLER with internal-client.properties" \
     || { cat "$WORK/quorum.txt"; fail "kafka-metadata-quorum.sh over CONTROLLER"; }
 
@@ -521,6 +536,17 @@ script_checks() {
   code=$(init_exit -- -e CLIENT_LISTENER=1)
   [ "$code" != 0 ] && pass "CLIENT_LISTENER=1: exit $code" || fail "CLIENT_LISTENER=1: exit 0"
 
+  step "init.sh with ADVERTISE_ADDR"
+  code=$(init_exit -- -e ADVERTISE_ADDR=broker-0.example.net -e CLIENT_LISTENER=true)
+  local got
+  got=$(docker run --rm -v $PREFIX-guard-pod:/p --entrypoint cat "$IMAGE" /p/internal-bootstrap)
+  [ "$code" = 0 ] && [ "$got" = broker-0.example.net:9091 ] && pass "internal-bootstrap: $got" || fail "internal-bootstrap: $got, exit $code"
+  got=$(docker run --rm -v $PREFIX-guard-pod:/p --entrypoint grep "$IMAGE" ADVERTISED_LISTENERS /p/env)
+  case "$got" in
+    *"INTERNAL://broker-0.example.net:9091"*"CLIENT://broker-0.example.net:9095"*) [ "${got/kafka-0/}" = "$got" ] && pass "advertised at ADVERTISE_ADDR only: $got" || fail "the FQDN advertised: $got" ;;
+    *) fail "not advertised at ADVERTISE_ADDR: $got" ;;
+  esac
+
   step "The agent's init container leaves the broker without the agent when it can't have it"
   # A server that accepts and never answers, as a mirror that stalls
   docker run -d --name $PREFIX-silent --network $NET --network-alias silent --entrypoint sh "$IMAGE" \
@@ -530,6 +556,7 @@ script_checks() {
     local name=$1 start elapsed before after left
     shift
     init_exit -- >/dev/null
+    docker volume rm $PREFIX-guard-agent >/dev/null 2>&1 || true
     volume_empty guard-agent
     before=$(docker run --rm -v $PREFIX-guard-pod:/p --entrypoint sha256sum "$IMAGE" /p/env)
     start=$(date +%s)
@@ -539,9 +566,10 @@ script_checks() {
     elapsed=$(( $(date +%s) - start ))
     after=$(docker run --rm -v $PREFIX-guard-pod:/p --entrypoint sha256sum "$IMAGE" /p/env)
     left=$(docker run --rm -v $PREFIX-guard-agent:/a --entrypoint ls "$IMAGE" -A /a | tr '\n' ' ')
-    [ "$code" = 0 ] && [ "$before" = "$after" ] && [ -z "$left" ] \
+    # agent.sh gives up on the download after 30s
+    [ "$code" = 0 ] && [ "$before" = "$after" ] && [ -z "$left" ] && [ $elapsed -le 45 ] \
       && pass "$name: exit 0 in ${elapsed}s, env unchanged, no file left: $(tail -n 1 "$WORK/agent.log")" \
-      || { cat "$WORK/agent.log"; fail "$name: exit $code, env $([ "$before" = "$after" ] && echo unchanged || echo changed), files: $left"; }
+      || { cat "$WORK/agent.log"; fail "$name: exit $code in ${elapsed}s, env $([ "$before" = "$after" ] && echo unchanged || echo changed), files: $left"; }
   }
   agent_case "JMX_EXPORTER_ENABLED=false" -e JMX_EXPORTER_ENABLED=false
   agent_case "a refused download" -e JMX_EXPORTER_URL=http://127.0.0.1:9/agent.jar

@@ -18,7 +18,7 @@ Reference docs for the version we use: [operations](https://kafka.apache.org/44/
 | `OUTSIDE` | 9094 | `PLAINTEXT` | optional, see `OUTSIDE_HOST` in [10broker-config.yml](./10broker-config.yml) and [../outside-services](../outside-services/) |
 | `CLIENT` | 9095 | `SASL_SSL` with [../tls](../tls/), else `SASL_PLAINTEXT`; SCRAM-SHA-512 | clients that authenticate, with [../client-sasl](../client-sasl/) |
 
-`init.sh` in [10broker-config.yml](./10broker-config.yml) writes `listeners`, `advertised.listeners`, `listener.security.protocol.map` and the listeners' TLS and SASL settings from env on the `init-config` container, so these can't be set as env on the broker. Every listener but `CONTROLLER` is advertised at the pod's FQDN, or `ADVERTISE_ADDR`. The readiness probe connects to `INTERNAL`, which every configuration has.
+`init.sh` in [10broker-config.yml](./10broker-config.yml) writes `listeners`, `advertised.listeners`, `listener.security.protocol.map` and the listeners' TLS and SASL settings from env on the `init-config` container, so these can't be set as env on the broker. `PLAINTEXT`, `INTERNAL` and `CLIENT` are advertised at the pod's FQDN, or `ADVERTISE_ADDR`, and `OUTSIDE` at `OUTSIDE_HOST`. `CONTROLLER` isn't advertised: the quorum uses the names in `controller.quorum.voters`. The readiness probe connects to `INTERNAL`, which every configuration has.
 
 The brokers have no remote JMX: they don't set `JMX_PORT`. See [Metrics](#metrics).
 
@@ -31,7 +31,7 @@ kubectl -n kafka exec kafka-0 -c broker -- bash -c '/opt/kafka/bin/kafka-topics.
   --bootstrap-server $(cat /etc/kafka/pod/internal-bootstrap) --command-config /etc/kafka/pod/internal-client.properties --list'
 ```
 
-`internal-bootstrap` holds the pod's `INTERNAL` address, `ADVERTISE_ADDR` or the pod's FQDN, port 9091. `kafka-metadata-quorum.sh` takes the same `--command-config` with `--bootstrap-controller $(hostname -f):9093`.
+`internal-bootstrap` holds the pod's `INTERNAL` address, `ADVERTISE_ADDR` or the pod's FQDN, port 9091. `kafka-metadata-quorum.sh describe --status` takes the same options. With `--bootstrap-controller` instead, give a name from `controller.quorum.voters`, port 9093: with [../tls](../tls/) the certificate covers those names.
 
 ## Options
 
