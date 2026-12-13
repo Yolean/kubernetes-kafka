@@ -6,10 +6,12 @@ data:
   # Runs in the jmx-exporter-agent init container: downloads the agent's jar, checks its
   # sha256, and adds the agent to the broker's KAFKA_OPTS in the env file from init-config.
   # Only the broker process gets the agent, not the admin tools that kubectl exec runs.
-  # When the download fails the broker starts without the agent, so monitoring can't keep
-  # Kafka down. Its metrics endpoint is then missing, which a scrape shows.
+  # When the download fails, within 30 seconds, the broker starts without the agent, so
+  # monitoring can't keep Kafka down. Its metrics endpoint is then missing, which a scrape shows.
   #
-  # Envs, optional: JMX_EXPORTER_URL with JMX_EXPORTER_SHA256, for example for a mirror
+  # Envs:
+  #  - JMX_EXPORTER_ENABLED: false skips the download and the agent, for a cluster without egress
+  #  - JMX_EXPORTER_URL with JMX_EXPORTER_SHA256, optional, for example for a mirror
   agent.sh: |-
     #!/bin/bash
     set -eo pipefail
@@ -20,15 +22,28 @@ data:
     JAR=/opt/jmx-exporter/jmx_prometheus_javaagent.jar
     PORT=5556
 
+    case "${JMX_EXPORTER_ENABLED:-true}" in
+      true) ;;
+      false) echo "No JMX exporter agent: JMX_EXPORTER_ENABLED=false"; exit 0 ;;
+      *) echo "JMX_EXPORTER_ENABLED must be true or false" >&2; exit 1 ;;
+    esac
     [ -f /etc/kafka/pod/env ] || { echo "No /etc/kafka/pod/env: this must run after init-config" >&2; exit 1; }
-    if wget -q -O "$JAR.download" "$URL" && [ "$(sha256sum "$JAR.download" | cut -d' ' -f1)" = "$SHA256" ]; then
-      mv "$JAR.download" "$JAR"
-      echo "export KAFKA_OPTS=\"\${KAFKA_OPTS:+\$KAFKA_OPTS }-javaagent:$JAR=$PORT:/etc/jmx-exporter/config.yaml\"" \
-        | tee -a /etc/kafka/pod/env
-    else
+
+    rm -f "$JAR.download"
+    if ! timeout 30 wget -q -T 15 -O "$JAR.download" "$URL"; then
       rm -f "$JAR.download"
-      echo "No JMX exporter agent: the download of $URL failed or didn't match sha256 $SHA256" >&2
+      echo "No JMX exporter agent: the download of $URL failed" >&2
+      exit 0
     fi
+    GOT=$(sha256sum "$JAR.download" | cut -d' ' -f1)
+    if [ "$GOT" != "$SHA256" ]; then
+      rm -f "$JAR.download"
+      echo "No JMX exporter agent: $URL has sha256 $GOT, not $SHA256" >&2
+      exit 0
+    fi
+    mv "$JAR.download" "$JAR"
+    echo "export KAFKA_OPTS=\"\${KAFKA_OPTS:+\$KAFKA_OPTS }-javaagent:$JAR=$PORT:/etc/jmx-exporter/config.yaml\"" \
+      | tee -a /etc/kafka/pod/env
 
   # https://prometheus.github.io/jmx_exporter/1.7.0/ for the format. Without rules each
   # attribute is named domain_type_attribute, without a _total suffix, with the MBean's other

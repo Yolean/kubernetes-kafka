@@ -6,11 +6,14 @@
 #
 # Modes, each a new cluster:
 #  - plaintext: the default, PLAINTEXT on 9092 for clients, INTERNAL and CONTROLLER PLAINTEXT
-#  - sasl-plaintext: ../../client-sasl without ../../tls, as on a cluster without cert-manager
+#  - sasl-plaintext: ../../client-sasl without ../../tls, as on a cluster without cert-manager,
+#    and ../../prometheus where the agent's download fails
 #  - sasl-ssl: ../../client-sasl, ../../tls with its tls-reload container, ../../prometheus,
 #    and PLAINTEXT_LISTENER=false
 #  - plaintext-to-tls: the default, then all brokers stopped and started again on the same
-#    data with ../../client-sasl and ../../tls, as a running cluster would switch
+#    data with ../../tls and without ../../client-sasl, as a running cluster would switch
+# Before the modes it checks what the components render, and runs init.sh's and the agent's
+# scripts alone for their failure cases.
 # The SASL modes also run the StandardAuthorizer, with the super users these listeners need.
 #
 # Needs docker, and kubectl or kustomize to render the components. Mounts no local paths,
@@ -113,7 +116,7 @@ tool() {
 admin() {
   local tool=$1
   shift
-  docker exec $PREFIX-kafka-0 bash -c "/opt/kafka/bin/$tool --bootstrap-server \$(hostname -f):9091 --command-config /etc/kafka/pod/internal-client.properties \"\$@\"" -- "$@"
+  docker exec -i $PREFIX-kafka-0 bash -c "/opt/kafka/bin/$tool --bootstrap-server \$(cat /etc/kafka/pod/internal-bootstrap) --command-config /etc/kafka/pod/internal-client.properties \"\$@\"" -- "$@"
 }
 
 wait_for_log() {
@@ -123,6 +126,22 @@ wait_for_log() {
     sleep 1
   done
   return 1
+}
+
+# A new network, and the ConfigMaps as volumes
+prepare() {
+  cleanup
+  docker network create $NET >/dev/null
+  rm -rf "$WORK/configmap" "$WORK/jmx"
+  mkdir -p "$WORK/configmap" "$WORK/jmx"
+  for f in init.sh tls-reload.sh server.properties log4j2.yaml; do
+    configmap_file "$ROOT/kafka/10broker-config.yml" $f > "$WORK/configmap/$f"
+  done
+  for f in agent.sh config.yaml; do
+    configmap_file "$ROOT/prometheus/jmx-exporter.yaml" $f > "$WORK/jmx/$f"
+  done
+  volume_from configmap "$WORK/configmap"
+  volume_from jmx-config "$WORK/jmx"
 }
 
 # Starts the three brokers, as the StatefulSet's pods, with the options in run_mode's locals
@@ -144,11 +163,14 @@ start_brokers() {
       -e CLIENT_LISTENER=$client_listener -e PLAINTEXT_LISTENER=$plaintext_listener \
       -v $PREFIX-configmap:/etc/kafka-configmap:ro -v $PREFIX-pod-$N:/etc/kafka/pod "${tls_mount[@]}" \
       --entrypoint /bin/bash "$IMAGE" /etc/kafka-configmap/init.sh > "$WORK/init-$N.log"
-    if [ $jmx = true ]; then
+    if [ $jmx != false ]; then
       volume_empty jmx-agent-$N
-      docker run --rm --name $PREFIX-jmx-$N --network $NET \
+      local -a jmx_env=()
+      # Refused at once, as where egress is blocked
+      [ $jmx = true ] || jmx_env=(-e JMX_EXPORTER_URL=http://127.0.0.1:9/jmx_prometheus_javaagent.jar)
+      docker run --rm --name $PREFIX-jmx-$N --network $NET "${jmx_env[@]}" \
         -v $PREFIX-jmx-config:/etc/jmx-exporter:ro -v $PREFIX-jmx-agent-$N:/opt/jmx-exporter -v $PREFIX-pod-$N:/etc/kafka/pod \
-        --entrypoint /bin/bash "$IMAGE" /etc/jmx-exporter/agent.sh >> "$WORK/init-$N.log"
+        --entrypoint /bin/bash "$IMAGE" /etc/jmx-exporter/agent.sh >> "$WORK/init-$N.log" 2>&1
       jmx_mount=(-v $PREFIX-jmx-config:/etc/jmx-exporter:ro -v $PREFIX-jmx-agent-$N:/opt/jmx-exporter)
     fi
     # As 50kafka.yml, with $voters: this base's, or by the FQDN that the certificate names
@@ -190,7 +212,7 @@ run_mode() {
   case $MODE in
     plaintext) ;;
     sasl-plaintext)
-      client_listener=true
+      client_listener=true jmx=failed-download
       authorizer=(-e KAFKA_AUTHORIZER_CLASS_NAME=org.apache.kafka.metadata.authorizer.StandardAuthorizer -e 'KAFKA_SUPER_USERS=User:ANONYMOUS;User:admin')
       ;;
     plaintext-to-tls) ;;
@@ -201,18 +223,7 @@ run_mode() {
     *) echo "Unknown mode $MODE" >&2; exit 1 ;;
   esac
 
-  cleanup
-  docker network create $NET >/dev/null
-  rm -rf "$WORK/configmap" "$WORK/jmx"
-  mkdir -p "$WORK/configmap" "$WORK/jmx"
-  for f in init.sh tls-reload.sh server.properties log4j2.yaml; do
-    configmap_file "$ROOT/kafka/10broker-config.yml" $f > "$WORK/configmap/$f"
-  done
-  for f in agent.sh config.yaml; do
-    configmap_file "$ROOT/prometheus/jmx-exporter.yaml" $f > "$WORK/jmx/$f"
-  done
-  volume_from configmap "$WORK/configmap"
-  volume_from jmx-config "$WORK/jmx"
+  prepare
 
   volume_empty tls
   volume_empty tls-other
@@ -225,10 +236,10 @@ run_mode() {
     step "Records written with PLAINTEXT everywhere"
     admin kafka-topics.sh --create --topic test.kept --partitions 3 --replication-factor 3 2>&1 | indent
     docker exec $PREFIX-client bash -c "seq 1 5 | /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server $BOOTSTRAP_HOST:9092 --topic test.kept" 2>&1 | indent
-    step "All brokers stopped, then started with TLS and CLIENT"
+    step "All brokers stopped, then started with TLS"
     docker stop -t 60 $PREFIX-kafka-0 $PREFIX-kafka-1 $PREFIX-kafka-2 >/dev/null
     docker rm $PREFIX-kafka-0 $PREFIX-kafka-1 $PREFIX-kafka-2 >/dev/null
-    tls=true client_listener=true voters=$FQDN_VOTERS
+    tls=true voters=$FQDN_VOTERS
     # As while clients without authentication still use PLAINTEXT
     authorizer=(-e KAFKA_AUTHORIZER_CLASS_NAME=org.apache.kafka.metadata.authorizer.StandardAuthorizer -e 'KAFKA_SUPER_USERS=User:CN=kafka-broker;User:ANONYMOUS;User:admin')
   fi
@@ -242,7 +253,7 @@ run_mode() {
   local expected="9091 9093"
   [ $plaintext_listener = false ] || expected="$expected 9092"
   [ $client_listener = false ] || expected="$expected 9095"
-  [ $jmx = false ] || expected="$expected 5556"
+  [ $jmx != true ] || expected="$expected 5556"
   local ports
   ports=$(listening $PREFIX-kafka-0)
   echo "  kafka-0: $ports"
@@ -250,6 +261,10 @@ run_mode() {
     case " $ports " in *" $p "*) pass "listens on $p" ;; *) fail "not listening on $p" ;; esac
   done
   case " $ports " in *" 5555 "*) fail "remote JMX on 5555" ;; esac
+  if [ $jmx = failed-download ]; then
+    case " $ports " in *" 5556 "*) fail "the agent runs though its download failed" ;; *) pass "no agent on 5556 after the failed download" ;; esac
+    grep -q 'No JMX exporter agent: the download of .* failed' "$WORK/init-0.log" && pass "the init container logged the failed download" || fail "no log of the failed download"
+  fi
   if [ $plaintext_listener = false ]; then
     case " $ports " in *" 9092 "*) fail "listens on 9092 with PLAINTEXT_LISTENER=false" ;; *) pass "no 9092" ;; esac
   fi
@@ -281,7 +296,7 @@ run_mode() {
 
   if [ $MODE = plaintext-to-tls ]; then
     step "Records written before the switch"
-    n=$(docker exec $PREFIX-kafka-0 bash -c "/opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server \$(hostname -f):9091 --command-config /etc/kafka/pod/internal-client.properties --topic test.kept --from-beginning --max-messages 5 --timeout-ms 30000" 2>/dev/null | grep -cx '[0-9]*' || true)
+    n=$(docker exec $PREFIX-kafka-0 bash -c "/opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server \$(cat /etc/kafka/pod/internal-bootstrap) --command-config /etc/kafka/pod/internal-client.properties --topic test.kept --from-beginning --max-messages 5 --timeout-ms 30000" 2>/dev/null | grep -cx '[0-9]*' || true)
     [ "$n" = 5 ] && pass "consumed the 5 records over INTERNAL with TLS" || fail "consumed $n of the 5 records"
     isr=$(admin kafka-topics.sh --describe --topic test.kept 2>/dev/null | grep -o 'Isr: [0-9,]*' | tr '\n' ' ' || true)
     [ "$(echo "$isr" | grep -o 'Isr: [0-9],[0-9],[0-9]' | wc -l)" = 3 ] && pass "all replicas in sync: $isr" || fail "replicas: $isr"
@@ -365,9 +380,17 @@ EOF
     for N in 0 1 2; do
       wait_for_log $PREFIX-reload-$N 'Reloaded' 120 && pass "kafka-$N tls-reload: $(docker logs $PREFIX-reload-$N 2>&1 | grep -m1 Reloaded | cut -c1-140)" || { docker logs --tail 20 $PREFIX-reload-$N; fail "kafka-$N tls-reload made no initial reload"; }
     done
-    local old new
-    old=$(served kafka-0.$DOMAIN:9095)
-    echo "  serving $old on 9095, $(served kafka-0.$DOMAIN:9091) on 9091, $(served kafka-0.$DOMAIN:9093) on 9093"
+    local old new tls_ports="9091 9093"
+    [ $client_listener = false ] || tls_ports="9095 $tls_ports"
+    local keystores
+    keystores=$(docker exec $PREFIX-kafka-0 cat /etc/kafka/pod/keystores | cut -d. -f3 | tr '\n' ' ')
+    if [ $client_listener = true ]; then
+      [ "$keystores" = "client internal controller " ] && pass "reloads client, internal, controller" || fail "reloads $keystores"
+    else
+      [ "$keystores" = "internal controller " ] && pass "reloads internal, controller: no CLIENT without client-sasl" || fail "reloads $keystores"
+    fi
+    old=$(served kafka-0.$DOMAIN:9091)
+    echo "  serving $old on 9091, $(served kafka-0.$DOMAIN:9093) on 9093"
     new=$(issue tls 'test kafka CA')
     echo "  renewed: $new"
     for N in 0 1 2; do
@@ -378,7 +401,7 @@ EOF
     done
     local port
     for N in 0 1 2; do
-      for port in 9095 9091 9093; do
+      for port in $tls_ports; do
         local s
         # The broker applies the AlterConfigs when it reads it from the metadata log, a moment
         # after the request returns
@@ -395,10 +418,19 @@ EOF
         && pass "kafka-$N tls-reload running within 250Mi" || fail "kafka-$N tls-reload: $(docker inspect -f '{{.State.Status}} OOMKilled={{.State.OOMKilled}}' $PREFIX-reload-$N)"
     done
     admin kafka-configs.sh --describe --entity-type brokers --entity-name 0 2>/dev/null | tr ' ' '\n' | grep '^listener.name.*keystore.location' | sed 's/^/  dynamic config: /' || true
-    docker exec $PREFIX-client bash -c "seq 11 15 | /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server $BOOTSTRAP_HOST:9095 --command-config /tmp/app.properties --topic test.app" 2>&1 | indent
-    n=$(tool kafka-console-consumer.sh --bootstrap-server $BOOTSTRAP_HOST:9095 --command-config /tmp/app.properties --group test.app.3 --topic test.app --from-beginning --max-messages 15 --timeout-ms 30000 2>/dev/null | grep -cx '[0-9]*' || true)
-    [ "$n" = 15 ] && pass "produced and consumed after the renewal" || fail "consumed $n of 15 after the renewal"
-    isr=$(admin kafka-topics.sh --describe --topic test.app 2>/dev/null | grep -o 'Isr: [0-9,]*' | tr '\n' ' ' || true)
+    if [ $client_listener = true ]; then
+      docker exec $PREFIX-client bash -c "seq 11 15 | /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server $BOOTSTRAP_HOST:9095 --command-config /tmp/app.properties --topic test.app" 2>&1 | indent
+      n=$(tool kafka-console-consumer.sh --bootstrap-server $BOOTSTRAP_HOST:9095 --command-config /tmp/app.properties --group test.app.3 --topic test.app --from-beginning --max-messages 15 --timeout-ms 30000 2>/dev/null | grep -cx '[0-9]*' || true)
+      [ "$n" = 15 ] && pass "produced and consumed after the renewal" || fail "consumed $n of 15 after the renewal"
+    fi
+    # Replication of a topic written after the renewal
+    admin kafka-topics.sh --create --topic test.renewed --partitions 3 --replication-factor 3 2>&1 | indent
+    admin kafka-console-producer.sh --topic test.renewed <<< "$(seq 1 5)" 2>&1 | indent
+    for _ in $(seq 30); do
+      isr=$(admin kafka-topics.sh --describe --topic test.renewed 2>/dev/null | grep -o 'Isr: [0-9,]*' | tr '\n' ' ' || true)
+      [ "$(echo "$isr" | grep -o 'Isr: [0-9],[0-9],[0-9]' | wc -l)" = 3 ] && break
+      sleep 1
+    done
     [ "$(echo "$isr" | grep -o 'Isr: [0-9],[0-9],[0-9]' | wc -l)" = 3 ] && pass "all replicas in sync after the renewal: $isr" || fail "replicas after the renewal: $isr"
   fi
 
@@ -455,17 +487,88 @@ has() {
   grep -q -- "$2" <<< "$1" && pass "$3" || fail "$3"
 }
 
+# init.sh's and agent.sh's failure cases, each in a container as its init container
+script_checks() {
+  MODE=scripts
+  prepare
+  local code
+  # Usage: init_exit VOLUME_FILES... -- DOCKER_ARGS...; prints init.sh's exit code
+  init_exit() {
+    local -a mount=()
+    docker volume rm $PREFIX-guard-tls >/dev/null 2>&1 || true
+    if [ "$1" != -- ]; then
+      volume_empty guard-tls
+      docker run --rm -u 0 -v $PREFIX-guard-tls:/tls --entrypoint sh "$IMAGE" -c "cd /tls && touch $(sed 's/ --.*//' <<< "$*")"
+      mount=(-v $PREFIX-guard-tls:/etc/kafka/tls:ro)
+    fi
+    while [ "$1" != -- ]; do shift; done
+    shift
+    volume_empty guard-pod
+    docker run --rm --hostname kafka-0 --domainname $DOMAIN "$@" "${mount[@]}" \
+      -v $PREFIX-configmap:/etc/kafka-configmap:ro -v $PREFIX-guard-pod:/etc/kafka/pod \
+      --entrypoint /bin/bash "$IMAGE" /etc/kafka-configmap/init.sh > "$WORK/guard.log" 2>&1 && echo 0 || echo $?
+  }
+
+  step "init.sh refuses an incomplete certificate and unknown values"
+  code=$(init_exit -- )
+  [ "$code" = 0 ] && pass "the default config: exit 0" || { tail -3 "$WORK/guard.log"; fail "the default config: exit $code"; }
+  code=$(init_exit ca.crt -- )
+  [ "$code" != 0 ] && pass "certificate mount with ca.crt only: exit $code" || fail "certificate mount with ca.crt only: exit 0"
+  code=$(init_exit tls-combined.pem -- )
+  [ "$code" != 0 ] && pass "certificate mount with tls-combined.pem only: exit $code" || fail "certificate mount with tls-combined.pem only: exit 0"
+  code=$(init_exit -- -e PLAINTEXT_LISTENER=no)
+  [ "$code" != 0 ] && pass "PLAINTEXT_LISTENER=no: exit $code" || fail "PLAINTEXT_LISTENER=no: exit 0"
+  code=$(init_exit -- -e CLIENT_LISTENER=1)
+  [ "$code" != 0 ] && pass "CLIENT_LISTENER=1: exit $code" || fail "CLIENT_LISTENER=1: exit 0"
+
+  step "The agent's init container leaves the broker without the agent when it can't have it"
+  # A server that accepts and never answers, as a mirror that stalls
+  docker run -d --name $PREFIX-silent --network $NET --network-alias silent --entrypoint sh "$IMAGE" \
+    -c 'while true; do sleep 600 | nc -l -p 8080 >/dev/null; done' >/dev/null
+  # Usage: agent_case NAME DOCKER_ARGS...
+  agent_case() {
+    local name=$1 start elapsed before after left
+    shift
+    init_exit -- >/dev/null
+    volume_empty guard-agent
+    before=$(docker run --rm -v $PREFIX-guard-pod:/p --entrypoint sha256sum "$IMAGE" /p/env)
+    start=$(date +%s)
+    docker run --rm --network $NET "$@" -v $PREFIX-jmx-config:/etc/jmx-exporter:ro \
+      -v $PREFIX-guard-agent:/opt/jmx-exporter -v $PREFIX-guard-pod:/etc/kafka/pod \
+      --entrypoint /bin/bash "$IMAGE" /etc/jmx-exporter/agent.sh > "$WORK/agent.log" 2>&1 && code=0 || code=$?
+    elapsed=$(( $(date +%s) - start ))
+    after=$(docker run --rm -v $PREFIX-guard-pod:/p --entrypoint sha256sum "$IMAGE" /p/env)
+    left=$(docker run --rm -v $PREFIX-guard-agent:/a --entrypoint ls "$IMAGE" -A /a | tr '\n' ' ')
+    [ "$code" = 0 ] && [ "$before" = "$after" ] && [ -z "$left" ] \
+      && pass "$name: exit 0 in ${elapsed}s, env unchanged, no file left: $(tail -n 1 "$WORK/agent.log")" \
+      || { cat "$WORK/agent.log"; fail "$name: exit $code, env $([ "$before" = "$after" ] && echo unchanged || echo changed), files: $left"; }
+  }
+  agent_case "JMX_EXPORTER_ENABLED=false" -e JMX_EXPORTER_ENABLED=false
+  agent_case "a refused download" -e JMX_EXPORTER_URL=http://127.0.0.1:9/agent.jar
+  agent_case "a download that stalls" -e JMX_EXPORTER_URL=http://silent:8080/agent.jar
+  agent_case "a sha256 that differs" -e JMX_EXPORTER_SHA256=0000000000000000000000000000000000000000000000000000000000000000
+  grep -q 'not 0000' "$WORK/agent.log" && pass "the sha256 case logged the mismatch" || fail "the sha256 case didn't log the mismatch"
+  code=$(docker run --rm -e JMX_EXPORTER_ENABLED=yes -v $PREFIX-jmx-config:/etc/jmx-exporter:ro --entrypoint /bin/bash "$IMAGE" /etc/jmx-exporter/agent.sh >/dev/null 2>&1 && echo 0 || echo $?)
+  [ "$code" != 0 ] && pass "JMX_EXPORTER_ENABLED=yes: exit $code" || fail "JMX_EXPORTER_ENABLED=yes: exit 0"
+  cleanup
+}
+
 # What the docker runs below set by hand, as the components render it
 rendered_checks() {
   MODE=rendered
   step "The base and the components, rendered"
   local build=(kubectl kustomize)
   command -v kubectl >/dev/null || build=(kustomize build)
-  mkdir -p "$WORK/repo/all" "$WORK/repo/agent"
+  mkdir -p "$WORK/repo/all" "$WORK/repo/agent" "$WORK/repo/readme" "$WORK/repo/no-bootstrap-base" "$WORK/repo/no-bootstrap"
   cp -r "$ROOT/kafka" "$ROOT/tls" "$ROOT/client-sasl" "$ROOT/prometheus" "$WORK/repo/"
   # The order of components is the consumer's, so not the order they need to run in
   printf 'resources:\n- ../kafka\ncomponents:\n- ../prometheus\n- ../client-sasl\n- ../tls\n' > "$WORK/repo/all/kustomization.yaml"
   printf 'resources:\n- ../kafka\ncomponents:\n- ../prometheus\n' > "$WORK/repo/agent/kustomization.yaml"
+  # As README.md lists them
+  printf 'resources:\n- ../kafka\ncomponents:\n- ../tls\n- ../client-sasl\n- ../prometheus\n' > "$WORK/repo/readme/kustomization.yaml"
+  # A consumer that removed the bootstrap Service before it adds client-sasl
+  printf 'resources:\n- ../kafka\npatches:\n- patch: |-\n    $patch: delete\n    apiVersion: v1\n    kind: Service\n    metadata:\n      name: bootstrap\n' > "$WORK/repo/no-bootstrap-base/kustomization.yaml"
+  printf 'resources:\n- ../no-bootstrap-base\ncomponents:\n- ../client-sasl\n' > "$WORK/repo/no-bootstrap/kustomization.yaml"
   local base all
   base=$("${build[@]}" "$WORK/repo/kafka" | statefulset)
   all=$("${build[@]}" "$WORK/repo/all")
@@ -480,7 +583,7 @@ rendered_checks() {
   has "$all" 'secretName: kafka-broker-tls' "tls: the Secret kafka-broker-tls"
   # The order in which the components' patches list init containers decides theirs
   local init_order r
-  for r in all agent; do
+  for r in all agent readme; do
     init_order=$("${build[@]}" "$WORK/repo/$r" | awk '
       /^ *initContainers:$/ { match($0, /^ */); c = RLENGTH; on = 1; next }
       on && $0 !~ /^ *$/ {
@@ -491,10 +594,25 @@ rendered_checks() {
     [ "$init_order" = "init-config jmx-exporter-agent " ] && pass "prometheus ($r): jmx-exporter-agent after init-config" || fail "prometheus ($r): init containers in the order $init_order"
   done
   has "$(item broker <<< "$all")" 'mountPath: /opt/jmx-exporter' "prometheus: the agent in the broker"
+  # Only the agent's init container has it; item would find the volume of the same name first
+  has "$(grep -A1 'name: JMX_EXPORTER_ENABLED' <<< "$all")" 'value: "true"' "prometheus: JMX_EXPORTER_ENABLED, true, to patch"
+  local readme
+  readme=$("${build[@]}" "$WORK/repo/readme")
+  has "$(item init-config <<< "$readme")" 'mountPath: /etc/kafka/tls' "README order: the certificate in init-config"
+  has "$(item init-config <<< "$readme" | grep -A1 'name: CLIENT_LISTENER')" 'value: "true"' "README order: CLIENT_LISTENER=true"
+  local nb
+  if nb=$("${build[@]}" "$WORK/repo/no-bootstrap" 2>&1); then
+    ! grep -q '^  name: bootstrap$' <<< "$nb" && [ "$(grep -c '^ *port: 9095$' <<< "$nb")" = 1 ] \
+      && pass "client-sasl without the bootstrap Service: builds, 9095 on the headless Service" || fail "client-sasl without the bootstrap Service: unexpected output"
+  else
+    echo "$nb" | tail -3
+    fail "client-sasl without the bootstrap Service doesn't build"
+  fi
   has "$("${build[@]}" "$ROOT/variants/sasl-ssl-cert-manager")" "0@kafka-0.kafka.kafka.svc.cluster.local:9093,1@kafka-1" "the example variant's voters by FQDN"
 }
 
 rendered_checks
+script_checks
 for MODE in $MODES; do
   run_mode
 done

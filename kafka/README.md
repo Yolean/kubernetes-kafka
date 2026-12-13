@@ -28,10 +28,10 @@ Inside a broker container, over `INTERNAL`, with the client config that `init.sh
 
 ```
 kubectl -n kafka exec kafka-0 -c broker -- bash -c '/opt/kafka/bin/kafka-topics.sh \
-  --bootstrap-server $(hostname -f):9091 --command-config /etc/kafka/pod/internal-client.properties --list'
+  --bootstrap-server $(cat /etc/kafka/pod/internal-bootstrap) --command-config /etc/kafka/pod/internal-client.properties --list'
 ```
 
-`kafka-metadata-quorum.sh` takes the same `--command-config` with `--bootstrap-controller $(hostname -f):9093`.
+`internal-bootstrap` holds the pod's `INTERNAL` address, `ADVERTISE_ADDR` or the pod's FQDN, port 9091. `kafka-metadata-quorum.sh` takes the same `--command-config` with `--bootstrap-controller $(hostname -f):9093`.
 
 ## Options
 
@@ -57,7 +57,7 @@ A user, created from inside a broker, with the password on stdin so that it isn'
 
 ```
 printf '%s\n' "$PASSWORD" | kubectl -n kafka exec -i kafka-0 -c broker -- bash -c 'IFS= read -r PASSWORD; \
-  /opt/kafka/bin/kafka-configs.sh --bootstrap-server $(hostname -f):9091 \
+  /opt/kafka/bin/kafka-configs.sh --bootstrap-server $(cat /etc/kafka/pod/internal-bootstrap) \
   --command-config /etc/kafka/pod/internal-client.properties \
   --alter --entity-type users --entity-name app --add-config "SCRAM-SHA-512=[iterations=8192,password=$PASSWORD]"'
 ```
@@ -98,7 +98,7 @@ Brokers verify the controllers' names against the certificate, so `KAFKA_CONTROL
 
 Kafka reads a key store when it starts, not when the file changes. `tls-reload` checks the mounted `tls-combined.pem` every minute (`RELOAD_INTERVAL_SECONDS`) and, when it has changed, and once when it starts, asks its broker to reload the key stores of `CLIENT`, `INTERNAL` and `CONTROLLER`: an AlterConfigs of each listener's `ssl.keystore.location` to the same path, over `INTERNAL`. The broker applies it when it reads the change from the metadata log, within seconds, and from then on new connections get the renewed certificate; established ones keep theirs. A renewed certificate must have the same subject and names, as Kafka refuses others (`ssl.allow.dn.changes`, `ssl.allow.san.changes`); a change of names takes a restart. The reload leaves `listener.name.*.ssl.keystore.location` as dynamic broker configs, so keep the mount path.
 
-`ca.crt` is read only when the broker starts. A CA with a new key takes all pods restarted together, after every client trusts it, so the example's CA `Certificate` keeps its key when cert-manager renews it (`rotationPolicy: Never`).
+`ca.crt` is read only when the broker starts. Known gap: a CA with a new key needs every pod restarted together, and this repository has no procedure for it. The example's CA `Certificate` therefore keeps its key when cert-manager renews it (`rotationPolicy: Never`).
 
 Switching a running cluster between `PLAINTEXT` and TLS changes the protocol of the quorum and of replication: during a rolling update the restarted pods can't reach the others. Restart all pods together instead, for example `kubectl -n kafka scale statefulset kafka --replicas=0`, wait for the pods to go, and apply, with the voters as FQDNs (see above). With the static quorum the topics and records stay, as [test/listeners-docker.sh](./test/listeners-docker.sh) `plaintext-to-tls` shows, with this base's voters before and FQDN voters after.
 
@@ -127,15 +127,25 @@ The `bootstrap` Service still has port 9092, with no listener behind it.
 
 [../prometheus](../prometheus/) runs Prometheus' [JMX exporter](https://github.com/prometheus/jmx_exporter) as a Java agent in the broker, which reads the broker's metrics inside the JVM, and serves them on port 5556, named `metrics`, at `/metrics`. Among them are failed authentications per listener and network thread, `kafka_server_socket_server_metrics_failed_authentication{listener="CLIENT"}`, a counter, and the authorizer's denials, `kafka_server_plugins_authorization_denied_rate_per_minute{class="StandardAuthorizer",role="broker"}`. A Prometheus Operator `PodMonitor` selects `app: kafka` with `podMetricsEndpoints: [{port: metrics}]`. The pods also have the `prometheus.io/scrape` and `prometheus.io/port` annotations.
 
-The agent's jar isn't in the image. The init container `jmx-exporter-agent` downloads it from the project's GitHub release and checks its sha256; set `JMX_EXPORTER_URL` and `JMX_EXPORTER_SHA256` on it to use a mirror. When the download fails the broker starts without the agent. The exporter's config is `config.yaml` in the ConfigMap `jmx-exporter`. Only on the JVM image, not [../native](../native/).
-
-### Upgrading a cluster that replicates over PLAINTEXT
-
-Earlier revisions of this base replicate over `PLAINTEXT` on 9092; this one over `INTERNAL` on 9091. In a rolling update, a restarted broker can't fetch from brokers that don't have `INTERNAL` yet. To roll without that, first roll with replication still on `PLAINTEXT`, as env on the broker container:
+The agent's jar isn't in the image. The init container `jmx-exporter-agent` downloads it from the project's GitHub release and checks its sha256; set `JMX_EXPORTER_URL` and `JMX_EXPORTER_SHA256` on it to use a mirror. When the download fails, or takes more than 30 seconds, or the sha256 differs, it logs why and the broker starts without the agent. A cluster without egress turns the agent off, with no download, by `JMX_EXPORTER_ENABLED=false` on that init container:
 
 ```yaml
-        - name: KAFKA_INTER_BROKER_LISTENER_NAME
-          value: PLAINTEXT
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+spec:
+  template:
+    spec:
+      initContainers:
+      - name: jmx-exporter-agent
+        env:
+        - name: JMX_EXPORTER_ENABLED
+          value: "false"
 ```
 
-and when all pods have `INTERNAL`, roll again without it. Or restart all pods together.
+The exporter's config is `config.yaml` in the ConfigMap `jmx-exporter`. Only on the JVM image, not [../native](../native/).
+
+### Upgrading from an earlier revision
+
+Earlier revisions of this base replicate over `PLAINTEXT` on 9092; this one over `INTERNAL` on 9091. Upgrading a running cluster from an earlier revision isn't covered.

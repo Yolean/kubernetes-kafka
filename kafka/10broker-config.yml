@@ -18,9 +18,10 @@ data:
   # When the broker certificate is mounted at TLS_DIR (see ../tls), INTERNAL and CONTROLLER are
   # SSL and require a client certificate signed by its CA, and CLIENT is SASL_SSL.
   # Without it they are PLAINTEXT, and CLIENT is SASL_PLAINTEXT.
-  # It also writes /etc/kafka/pod/internal-client.properties, the client config for INTERNAL,
-  # for admin tools in the broker container:
-  #   kafka-topics.sh --bootstrap-server $(hostname -f):9091 \
+  # It also writes, for admin tools in the broker container and the tls-reload container,
+  # INTERNAL's address to /etc/kafka/pod/internal-bootstrap and its client config to
+  # /etc/kafka/pod/internal-client.properties:
+  #   kafka-topics.sh --bootstrap-server $(cat /etc/kafka/pod/internal-bootstrap) \
   #     --command-config /etc/kafka/pod/internal-client.properties --list
   #
   # With RBAC from ../rbac-namespace-default it also:
@@ -43,6 +44,7 @@ data:
 
     ENV_FILE=/etc/kafka/pod/env
     CLIENT_CONFIG=/etc/kafka/pod/internal-client.properties
+    BOOTSTRAP_FILE=/etc/kafka/pod/internal-bootstrap
     KEYSTORES_FILE=/etc/kafka/pod/keystores
     TLS_DIR=${TLS_DIR:-/etc/kafka/tls}
     SA=/var/run/secrets/kubernetes.io/serviceaccount
@@ -192,6 +194,7 @@ data:
     else
       echo security.protocol=PLAINTEXT > "$CLIENT_CONFIG"
     fi
+    echo "$ADVERTISE_ADDR:9091" > "$BOOTSTRAP_FILE"
     for L in $RELOADABLE; do
       echo "listener.name.$L.ssl.keystore.location=$TLS_DIR/tls-combined.pem"
     done > "$KEYSTORES_FILE"
@@ -215,7 +218,7 @@ data:
     TLS_DIR=${TLS_DIR:-/etc/kafka/tls}
     INTERVAL=${RELOAD_INTERVAL_SECONDS:-60}
     NODE_ID=${HOSTNAME##*-}
-    BOOTSTRAP=$(hostname -f):9091
+    BOOTSTRAP=$(cat /etc/kafka/pod/internal-bootstrap)
     CONFIGS=$(paste -sd, /etc/kafka/pod/keystores)
     [ -n "$CONFIGS" ] || { echo "No key stores in /etc/kafka/pod/keystores: is the certificate mounted in init-config?" >&2; exit 1; }
 
