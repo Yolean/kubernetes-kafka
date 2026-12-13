@@ -144,6 +144,8 @@ spec:
           value: "false"
 ```
 
+The `metrics` port and the `prometheus.io/scrape` annotations stay, so a scrape then shows the brokers' targets down, as after a failed download.
+
 The exporter's config is `config.yaml` in the ConfigMap `jmx-exporter`. Only on the JVM image, not [../native](../native/).
 
 ### Upgrading from an earlier revision

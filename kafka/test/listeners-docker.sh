@@ -112,11 +112,14 @@ listening() {
 tool() {
   docker exec $PREFIX-client timeout 90 /opt/kafka/bin/"$@"
 }
-# A Kafka CLI tool in a broker container, over INTERNAL, as the README's admin commands
+# A Kafka CLI tool in a broker container, over INTERNAL, as the README's admin commands.
+# Usage: admin [-i] TOOL ARGS...; -i passes stdin to the tool.
 admin() {
+  local -a stdin=()
+  if [ "$1" = -i ]; then stdin=(-i); shift; fi
   local tool=$1
   shift
-  docker exec -i $PREFIX-kafka-0 bash -c "/opt/kafka/bin/$tool --bootstrap-server \$(cat /etc/kafka/pod/internal-bootstrap) --command-config /etc/kafka/pod/internal-client.properties \"\$@\"" -- "$@"
+  docker exec "${stdin[@]}" $PREFIX-kafka-0 bash -c "/opt/kafka/bin/$tool --bootstrap-server \$(cat /etc/kafka/pod/internal-bootstrap) --command-config /etc/kafka/pod/internal-client.properties \"\$@\"" -- "$@"
 }
 
 wait_for_log() {
@@ -438,15 +441,28 @@ EOF
       n=$(tool kafka-console-consumer.sh --bootstrap-server $BOOTSTRAP_HOST:9095 --command-config /tmp/app.properties --group test.app.3 --topic test.app --from-beginning --max-messages 15 --timeout-ms 30000 2>/dev/null | grep -cx '[0-9]*' || true)
       [ "$n" = 15 ] && pass "produced and consumed after the renewal" || fail "consumed $n of 15 after the renewal"
     fi
-    # Replication of a topic written after the renewal
+    # Admin tools and brokers in new connections, with the renewed certificate on both sides
     admin kafka-topics.sh --create --topic test.renewed --partitions 3 --replication-factor 3 2>&1 | indent
-    admin kafka-console-producer.sh --topic test.renewed <<< "$(seq 1 5)" 2>&1 | indent
-    for _ in $(seq 30); do
-      isr=$(admin kafka-topics.sh --describe --topic test.renewed 2>/dev/null | grep -o 'Isr: [0-9,]*' | tr '\n' ' ' || true)
-      [ "$(echo "$isr" | grep -o 'Isr: [0-9],[0-9],[0-9]' | wc -l)" = 3 ] && break
+    admin -i kafka-console-producer.sh --topic test.renewed <<< "$(seq 1 5)" 2>&1 | indent
+    n=$(admin kafka-console-consumer.sh --topic test.renewed --group test.renewed --from-beginning --max-messages 5 --timeout-ms 30000 2>/dev/null | grep -cx '[0-9]*' || true)
+    [ "$n" = 5 ] && pass "produced and consumed over INTERNAL after the renewal" || fail "consumed $n of 5 over INTERNAL after the renewal"
+    # A broker that starts again connects to the quorum and the leaders anew, and is out of the
+    # ISR, from its controlled shutdown, until it has fetched from them
+    docker restart -t 60 $PREFIX-kafka-1 >/dev/null
+    local started=1 rejoined=false
+    for _ in $(seq 120); do
+      started=$(docker logs $PREFIX-kafka-1 2>&1 | grep -c 'Kafka Server started' || true)
+      [ "$started" -ge 2 ] && break
       sleep 1
     done
-    [ "$(echo "$isr" | grep -o 'Isr: [0-9],[0-9],[0-9]' | wc -l)" = 3 ] && pass "all replicas in sync after the renewal: $isr" || fail "replicas after the renewal: $isr"
+    if [ "$started" -ge 2 ]; then
+      for _ in $(seq 60); do
+        isr=$(admin kafka-topics.sh --describe --topic test.renewed 2>/dev/null | grep -o 'Isr: [0-9,]*' | tr '\n' ' ' || true)
+        [ "$(echo "$isr" | grep -o 'Isr: [0-9,]*1[0-9,]*' | wc -l)" = 3 ] && { rejoined=true; break; }
+        sleep 1
+      done
+    fi
+    [ $rejoined = true ] && pass "kafka-1 started again and is in every ISR: $isr" || fail "kafka-1 after its restart: started $started times, $isr"
   fi
 
   if [ $jmx = true ]; then
@@ -506,7 +522,7 @@ has() {
 script_checks() {
   MODE=scripts
   prepare
-  local code
+  local code elapsed
   # Usage: init_exit VOLUME_FILES... -- DOCKER_ARGS...; prints init.sh's exit code
   init_exit() {
     local -a mount=()
@@ -518,6 +534,7 @@ script_checks() {
     fi
     while [ "$1" != -- ]; do shift; done
     shift
+    docker volume rm $PREFIX-guard-pod >/dev/null 2>&1 || true
     volume_empty guard-pod
     docker run --rm --hostname kafka-0 --domainname $DOMAIN "$@" "${mount[@]}" \
       -v $PREFIX-configmap:/etc/kafka-configmap:ro -v $PREFIX-guard-pod:/etc/kafka/pod \
@@ -553,7 +570,7 @@ script_checks() {
     -c 'while true; do sleep 600 | nc -l -p 8080 >/dev/null; done' >/dev/null
   # Usage: agent_case NAME DOCKER_ARGS...
   agent_case() {
-    local name=$1 start elapsed before after left
+    local name=$1 start before after left
     shift
     init_exit -- >/dev/null
     docker volume rm $PREFIX-guard-agent >/dev/null 2>&1 || true
@@ -574,10 +591,14 @@ script_checks() {
   agent_case "JMX_EXPORTER_ENABLED=false" -e JMX_EXPORTER_ENABLED=false
   agent_case "a refused download" -e JMX_EXPORTER_URL=http://127.0.0.1:9/agent.jar
   agent_case "a download that stalls" -e JMX_EXPORTER_URL=http://silent:8080/agent.jar
+  # wget -T 15 ends it, not a refused connection
+  [ $elapsed -ge 10 ] && pass "the stalled download took ${elapsed}s" || fail "the stalled download ended in ${elapsed}s: did the server accept it?"
   agent_case "a sha256 that differs" -e JMX_EXPORTER_SHA256=0000000000000000000000000000000000000000000000000000000000000000
   grep -q 'not 0000' "$WORK/agent.log" && pass "the sha256 case logged the mismatch" || fail "the sha256 case didn't log the mismatch"
-  code=$(docker run --rm -e JMX_EXPORTER_ENABLED=yes -v $PREFIX-jmx-config:/etc/jmx-exporter:ro --entrypoint /bin/bash "$IMAGE" /etc/jmx-exporter/agent.sh >/dev/null 2>&1 && echo 0 || echo $?)
-  [ "$code" != 0 ] && pass "JMX_EXPORTER_ENABLED=yes: exit $code" || fail "JMX_EXPORTER_ENABLED=yes: exit 0"
+  init_exit -- >/dev/null
+  code=$(docker run --rm -e JMX_EXPORTER_ENABLED=yes -v $PREFIX-jmx-config:/etc/jmx-exporter:ro -v $PREFIX-guard-pod:/etc/kafka/pod \
+    --entrypoint /bin/bash "$IMAGE" /etc/jmx-exporter/agent.sh > "$WORK/agent.log" 2>&1 && echo 0 || echo $?)
+  [ "$code" != 0 ] && grep -q 'must be true or false' "$WORK/agent.log" && pass "JMX_EXPORTER_ENABLED=yes: exit $code, $(cat "$WORK/agent.log")" || fail "JMX_EXPORTER_ENABLED=yes: exit $code"
   cleanup
 }
 

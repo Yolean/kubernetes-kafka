@@ -6,11 +6,13 @@ data:
   # Runs in the jmx-exporter-agent init container: downloads the agent's jar, checks its
   # sha256, and adds the agent to the broker's KAFKA_OPTS in the env file from init-config.
   # Only the broker process gets the agent, not the admin tools that kubectl exec runs.
-  # When the download fails, within 30 seconds, the broker starts without the agent, so
-  # monitoring can't keep Kafka down. Its metrics endpoint is then missing, which a scrape shows.
+  # When the download fails or takes over 30 seconds, or its sha256 differs, the broker starts
+  # without the agent, so monitoring can't keep Kafka down. Its metrics endpoint is then
+  # missing, which a scrape shows.
   #
   # Envs:
-  #  - JMX_EXPORTER_ENABLED: false skips the download and the agent, for a cluster without egress
+  #  - JMX_EXPORTER_ENABLED: false skips the download and the agent, for a cluster without egress.
+  #    Any value but true or false stops the pod, as init-config's options do.
   #  - JMX_EXPORTER_URL with JMX_EXPORTER_SHA256, optional, for example for a mirror
   agent.sh: |-
     #!/bin/bash

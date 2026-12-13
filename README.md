@@ -18,7 +18,7 @@ We suggest you `apply -f` manifests in the following order:
 
 That'll give you client "bootstrap" `bootstrap.kafka.svc.cluster.local:9092`.
 
-Brokers replicate over the `INTERNAL` listener on 9091, not 9092. Upgrading a running cluster from an earlier v8 revision isn't covered, see [./kafka](./kafka/README.md#upgrading-from-an-earlier-revision).
+Brokers replicate over the `INTERNAL` listener on 9091, not 9092. Upgrading a running cluster from an earlier v8 revision isn't covered. See [./kafka](./kafka/README.md#upgrading-from-an-earlier-revision).
 
 Clients that authenticate with SASL SCRAM on 9095, TLS with certificates from cert-manager, mutual TLS between brokers and the JMX exporter are options, see [./kafka](./kafka/README.md#options).
 

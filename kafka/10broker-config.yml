@@ -218,7 +218,7 @@ data:
     TLS_DIR=${TLS_DIR:-/etc/kafka/tls}
     INTERVAL=${RELOAD_INTERVAL_SECONDS:-60}
     NODE_ID=${HOSTNAME##*-}
-    BOOTSTRAP=$(cat /etc/kafka/pod/internal-bootstrap)
+    BOOTSTRAP=$(cat /etc/kafka/pod/internal-bootstrap) || { echo "No /etc/kafka/pod/internal-bootstrap: init-config writes it" >&2; exit 1; }
     CONFIGS=$(paste -sd, /etc/kafka/pod/keystores)
     [ -n "$CONFIGS" ] || { echo "No key stores in /etc/kafka/pod/keystores: is the certificate mounted in init-config?" >&2; exit 1; }
 
