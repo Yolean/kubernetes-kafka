@@ -1,0 +1,8 @@
+# Mutual TLS between brokers and controllers, and TLS on the CLIENT listener of ../client-sasl,
+# with the broker certificate from the Secret kafka-broker-tls. See ../kafka/README.md.
+# The certificate must name each broker's FQDN, *.kafka.NAMESPACE.svc.cluster.local, and
+# KAFKA_CONTROLLER_QUORUM_VOTERS must name the controllers by it, or the quorum can't form.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+- path: kafka-tls.yaml

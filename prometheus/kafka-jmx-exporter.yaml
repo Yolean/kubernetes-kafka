@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+spec:
+  template:
+    metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "5556"
+    spec:
+      initContainers:
+      # Listed so that the agent's init container runs after it,
+      # as it appends to the env file that init-config writes
+      - name: init-config
+      - name: jmx-exporter-agent
+        image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+        command: ['/bin/bash', '/etc/jmx-exporter/agent.sh']
+        env:
+        # false for a cluster without egress: no download and no agent
+        - name: JMX_EXPORTER_ENABLED
+          value: "true"
+        resources:
+          requests:
+            cpu: 10m
+            memory: 10Mi
+          limits:
+            memory: 50Mi
+        volumeMounts:
+        - name: jmx-exporter-config
+          mountPath: /etc/jmx-exporter
+        - name: jmx-exporter-agent
+          mountPath: /opt/jmx-exporter
+        - name: pod-env
+          mountPath: /etc/kafka/pod
+      containers:
+      - name: broker
+        ports:
+        - name: metrics
+          containerPort: 5556
+        volumeMounts:
+        - name: jmx-exporter-config
+          mountPath: /etc/jmx-exporter
+        - name: jmx-exporter-agent
+          mountPath: /opt/jmx-exporter
+      volumes:
+      - name: jmx-exporter-config
+        configMap:
+          name: jmx-exporter
+      - name: jmx-exporter-agent
+        emptyDir: {}

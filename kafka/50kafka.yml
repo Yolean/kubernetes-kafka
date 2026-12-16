@@ -90,25 +90,23 @@ spec:
           value: "3"
         - name: KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR
           value: "2"
-        # Not KAFKA_ prefixed, so not a broker property; read by kafka-run-class.sh
-        - name: JMX_PORT
-          value: "5555"
         ports:
+        - name: internal
+          containerPort: 9091
         - name: inside
           containerPort: 9092
         - name: controller
           containerPort: 9093
         - name: outside
           containerPort: 9094
-        - name: jmx
-          containerPort: 5555
         resources:
           requests:
             cpu: 100m
             memory: 100Mi
+        # INTERNAL is the broker listener that every configuration has
         readinessProbe:
           tcpSocket:
-            port: 9092
+            port: 9091
           timeoutSeconds: 1
         volumeMounts:
         # The image's entrypoint reads server.properties and log4j2.yaml from here

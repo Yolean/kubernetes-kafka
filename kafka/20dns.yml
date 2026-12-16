@@ -9,6 +9,8 @@ metadata:
 spec:
   publishNotReadyAddresses: true
   ports:
+  - name: internal
+    port: 9091
   - name: inside
     port: 9092
   - name: controller

@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+spec:
+  template:
+    spec:
+      initContainers:
+      - name: init-config
+        env:
+        - name: CLIENT_LISTENER
+          value: "true"
+      containers:
+      - name: broker
+        ports:
+        - name: client
+          containerPort: 9095

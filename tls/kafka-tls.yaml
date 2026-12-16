@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+spec:
+  template:
+    spec:
+      initContainers:
+      # init.sh configures TLS when it finds the certificate
+      - name: init-config
+        volumeMounts:
+        - name: tls
+          mountPath: /etc/kafka/tls
+          readOnly: true
+      containers:
+      - name: broker
+        volumeMounts:
+        - name: tls
+          mountPath: /etc/kafka/tls
+          readOnly: true
+      # Makes the broker reload its key stores when the kubelet updates the certificate,
+      # see tls-reload.sh in ../kafka/10broker-config.yml
+      - name: tls-reload
+        image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+        command: ['/bin/bash', '/etc/kafka-configmap/tls-reload.sh']
+        env:
+        # For kafka-configs.sh, which runs only when the certificate changed
+        - name: KAFKA_HEAP_OPTS
+          value: -Xmx64m
+        resources:
+          requests:
+            cpu: 5m
+            # What kafka-configs.sh takes when it runs
+            memory: 150Mi
+          limits:
+            memory: 250Mi
+        volumeMounts:
+        - name: configmap
+          mountPath: /etc/kafka-configmap
+        - name: pod-env
+          mountPath: /etc/kafka/pod
+          readOnly: true
+        - name: tls
+          mountPath: /etc/kafka/tls
+          readOnly: true
+      volumes:
+      # The whole Secret, not subPath, so that the kubelet updates the files
+      - name: tls
+        secret:
+          secretName: kafka-broker-tls
