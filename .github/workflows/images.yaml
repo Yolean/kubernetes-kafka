@@ -4,6 +4,8 @@ on:
   push:
     branches:
     - main
+    # TEMPORARY: publish from the KRaft branch before it's merged. Remove before merging.
+    - kafka-kraft
     paths:
     - kafka-images.sh
     - kafka/50kafka.yml
@@ -14,8 +16,15 @@ permissions:
   contents: read
   packages: write
 
+# Runs that overlap would race on the floating tags
+concurrency:
+  group: images
+  cancel-in-progress: false
+
 jobs:
   kafka:
+    # Other copies of the repo, such as YoleanAgents/kubernetes-kafka, can't push to ghcr.io/yolean
+    if: github.repository == 'Yolean/kubernetes-kafka'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
