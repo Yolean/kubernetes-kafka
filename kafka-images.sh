@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Publishes REGISTRY/kafka:[version]-[entrypoint] images, from apache/kafka at the version
-# that kafka/50kafka.yml runs, as solsson/kafka's -kafka-server-start did:
+# that kafka/50kafka.yml runs, and moves [major.minor]-[entrypoint] and [major]-[entrypoint] to them.
+# All tags are overwritten on every run, to get the apache images' rebuilds.
+# Like solsson/kafka's -kafka-server-start did,
 # the entrypoint is the java command that bin/kafka-run-class.sh would exec, with no shell
 # in between, so that the pod spec shows how Kafka starts and args are Kafka's own.
 # The native image (apache/kafka-native) has only the broker, so only kafka-server-start gets a -native variant.
@@ -123,8 +125,8 @@ function generate {
 
 # crane mutate takes one platform at a time, so each is pushed by digest and then indexed
 function build {
-  local base=$1 tag=$2 entrypoint=$3 cmd=$4
-  local commas flags platform layer digest manifests=()
+  local base=$1 name=$2 entrypoint=$3 cmd=$4
+  local tag=$TARGET:$VERSION-$name commas flags platform layer digest alias manifests=()
   echo "# $tag" >&2
   echo "  entrypoint: $(jq -c . <<< "$entrypoint")" >&2
   echo "  cmd: $(jq -c . <<< "$cmd")" >&2
@@ -146,7 +148,11 @@ function build {
     manifests+=(-m "$digest")
   done
   crane index append "${manifests[@]}" -t "$tag" >&2
-  echo "$tag@$(crane digest "$tag")"
+  digest=$(crane digest "$tag")
+  for alias in "${VERSION%.*}" "${VERSION%%.*}"; do
+    crane tag "$TARGET@$digest" "$alias-$name" >&2
+  done
+  echo "$tag@$digest"
 }
 
 for e in "${ENTRYPOINTS[@]}"; do
@@ -162,7 +168,7 @@ for e in "${ENTRYPOINTS[@]}"; do
   entrypoint=$(jq -n --argjson c "$command" --argjson a "$cmd" '
     if $c[($c|length)-($a|length):] == $a then $c[0:($c|length)-($a|length)] else null end')
   [ "$entrypoint" != null ] || die "The generated $name command doesn't end with its args: $command"
-  build "$JVM" "$TARGET:$VERSION-$name" "$entrypoint" "$cmd"
+  build "$JVM" "$name" "$entrypoint" "$cmd"
 
   [ "$name" = kafka-server-start ] || continue
   # kafka-run-class.sh's own native mode: kafka.Kafka start --config [file] [options].
@@ -172,5 +178,5 @@ for e in "${ENTRYPOINTS[@]}"; do
     if $c[0:3] == ["/opt/kafka/kafka.Kafka", "start", "--config"] and $c[3:3+($a|length)] == $a
     then ($c - $a - ["--config"]) + ["--config"] else null end')
   [ "$entrypoint" != null ] || die "The generated native command isn't kafka.Kafka start --config [file]: $command"
-  build "$NATIVE" "$TARGET:$VERSION-$name-native" "$entrypoint" "$cmd"
+  build "$NATIVE" "$name-native" "$entrypoint" "$cmd"
 done
