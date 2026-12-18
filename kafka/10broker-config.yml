@@ -55,6 +55,9 @@ data:
 
     #init#broker.rack=#init#
 
+    # A consumer that sets client.rack fetches from a replica in its own zone, where it has one
+    replica.selector.class=org.apache.kafka.common.replica.RackAwareReplicaSelector
+
     ############################# Socket Server Settings #############################
 
     # The address the socket server listens on. It will get the value returned from 
