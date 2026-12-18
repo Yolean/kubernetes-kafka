@@ -64,6 +64,9 @@ spec:
       - name: broker
         image: ghcr.io/yolean/kafka:4.4.0-kafka-server-start
         env:
+        # The image sets no heap size, and the JVM's default of a quarter of the limit is too small
+        - name: JDK_JAVA_OPTIONS
+          value: -XX:MaxRAMPercentage=70
         - name: POD_NAME
           valueFrom:
             fieldRef:
