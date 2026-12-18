@@ -24,10 +24,13 @@ data:
   #   kafka-topics.sh --bootstrap-server $(cat /etc/kafka/pod/internal-bootstrap) \
   #     --command-config /etc/kafka/pod/internal-client.properties --list
   #
-  # With RBAC from ../rbac-namespace-default it also:
-  #  - sets broker.rack from the node's topology.kubernetes.io/zone label
-  #  - labels the pod kafka-broker-id (used by ../outside-services) and kafka-broker-rack
-  # Without RBAC those steps log a message and the broker starts anyway.
+  # broker.rack is the pod's topology.kubernetes.io/zone label, which 50kafka.yml passes as
+  # TOPOLOGY_ZONE. Kubernetes copies the label from the node to the pod at binding, from 1.35
+  # (KEP-4742, feature gate PodTopologyLabelsAdmission); without it there is no broker.rack.
+  #
+  # With RBAC from ../rbac-namespace-default it also labels the pod kafka-broker-id (used by
+  # ../outside-services) and kafka-broker-rack. Without it that step logs a message and the
+  # broker starts anyway.
   #
   # Envs to set on this container, all optional:
   #  - ADVERTISE_ADDR: host to advertise for the PLAINTEXT, INTERNAL and CLIENT listeners,
@@ -35,7 +38,8 @@ data:
   #  - CLIENT_LISTENER: true adds the CLIENT listener, see ../client-sasl
   #  - PLAINTEXT_LISTENER: false removes the PLAINTEXT listener
   #  - TLS_DIR: where the broker certificate Secret is mounted, default /etc/kafka/tls
-  #  - OUTSIDE_HOST, or OUTSIDE_NODE_ADDRESS_TYPE (InternalIP, ExternalIP) to take it from the node:
+  #  - OUTSIDE_HOST, or OUTSIDE_NODE_ADDRESS_TYPE (InternalIP, ExternalIP) with NODE_NAME to take
+  #    it from the node, as ../outside-node-address sets them with the RBAC to read nodes:
   #    adds an OUTSIDE listener on container port 9094, advertised at OUTSIDE_HOST:OUTSIDE_PORT
   #  - OUTSIDE_PORT: default 32400 + broker id, matching ../outside-services
   init.sh: |-
@@ -112,25 +116,25 @@ data:
     ANNOTATIONS=""
     RACK=""
 
-    NODE_JSON=""
-    if [ -n "$NODE_NAME" ]; then
-      NODE_JSON=$(api GET "/api/v1/nodes/$NODE_NAME") || {
-        NODE_JSON=""
-        echo "Node lookup failed, so no broker.rack: RBAC issue? See ../rbac-namespace-default"
-      }
-    fi
-    if [ -n "$NODE_JSON" ]; then
-      RACK=$(echo "$NODE_JSON" | grep -o '"topology.kubernetes.io/zone":"[^"]*"' | cut -d'"' -f4 || true)
-      if [ -n "$RACK" ]; then
-        LABELS="$LABELS,\"kafka-broker-rack\":\"$RACK\""
-      else
-        echo "Node $NODE_NAME has no topology.kubernetes.io/zone label, so no broker.rack"
-      fi
+    RACK=${TOPOLOGY_ZONE:-}
+    if [ -n "$RACK" ]; then
+      LABELS="$LABELS,\"kafka-broker-rack\":\"$RACK\""
+    else
+      echo "The pod has no topology.kubernetes.io/zone label, so no broker.rack: Kubernetes 1.35 or later sets it"
     fi
 
     if [ -z "$OUTSIDE_HOST" ] && [ -n "$OUTSIDE_NODE_ADDRESS_TYPE" ]; then
+      NODE_JSON=""
+      if [ -n "$NODE_NAME" ]; then
+        NODE_JSON=$(api GET "/api/v1/nodes/$NODE_NAME") || {
+          NODE_JSON=""
+          echo "Node lookup failed: RBAC issue? See ../outside-node-address"
+        }
+      else
+        echo "OUTSIDE_NODE_ADDRESS_TYPE without NODE_NAME, so no OUTSIDE listener: see ../outside-node-address"
+      fi
       OUTSIDE_HOST=$(echo "$NODE_JSON" | grep -o "\"type\":\"$OUTSIDE_NODE_ADDRESS_TYPE\",\"address\":\"[^\"]*\"" | head -n 1 | cut -d'"' -f8 || true)
-      [ -n "$OUTSIDE_HOST" ] || echo "No $OUTSIDE_NODE_ADDRESS_TYPE address found for node $NODE_NAME, so no OUTSIDE listener"
+      [ -n "$OUTSIDE_HOST" ] || [ -z "$NODE_NAME" ] || echo "No $OUTSIDE_NODE_ADDRESS_TYPE address found for node $NODE_NAME, so no OUTSIDE listener"
     fi
     if [ -n "$OUTSIDE_HOST" ]; then
       OUTSIDE_PORT=${OUTSIDE_PORT:-$((32400 + NODE_ID))}
@@ -256,6 +260,9 @@ data:
     # node.id, listeners, advertised.listeners, listener.security.protocol.map,
     # the listeners' TLS and SASL settings and broker.rack come from init.sh,
     # controller.quorum.voters from 50kafka.yml
+
+    # A consumer that sets client.rack fetches from a replica in its own zone, where it has one
+    replica.selector.class=org.apache.kafka.common.replica.RackAwareReplicaSelector
 
     ############################# Log Basics #############################
 

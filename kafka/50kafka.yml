@@ -37,10 +37,12 @@ spec:
         # The JVM image, also in ../native, because the native image has no openssl
         image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
         env:
-        - name: NODE_NAME
+        # broker.rack. Empty where Kubernetes doesn't copy the node's zone label to the pod
+        # (before 1.35, see 10broker-config.yml)
+        - name: TOPOLOGY_ZONE
           valueFrom:
             fieldRef:
-              fieldPath: spec.nodeName
+              fieldPath: metadata.labels['topology.kubernetes.io/zone']
         - name: POD_NAME
           valueFrom:
             fieldRef:
