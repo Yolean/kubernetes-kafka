@@ -81,7 +81,6 @@ function platforms {
   fi
 }
 
-# A layer per base and platform: the base's /etc/passwd with nonroot, and nonroot's home
 function nonroot_layer {
   local base=$1 platform=$2 dir passwd
   dir=$WORK/nonroot/$(tr -c 'A-Za-z0-9.\n' _ <<< "$base $platform")
@@ -115,7 +114,6 @@ SKIP_REGEX=$(sed -n 's/^regex="\(.*\)"$/\1/p' "$RUN_CLASS")
 SKIPPED=$(ls "$WORK/jvm/opt/kafka/libs" | grep -E "$SKIP_REGEX" || true)
 [ -z "$SKIPPED" ] || echo "# Note: with libs/* the JVM classpath also has" $SKIPPED >&2
 
-# Prints the command as a JSON array, with paths as in the image and the classpath as libs/*
 function generate {
   env -i PATH="$PATH" "${GEN_ENV[@]}" "$@" \
     | sed "s|$WORK/jvm||g; s|/opt/kafka/bin/\.\./|/opt/kafka/|g" \

@@ -20,11 +20,9 @@ spec:
       terminationGracePeriodSeconds: 30
       enableServiceLinks: false
       securityContext:
-        # nogroup, for the images' nonroot user, see ../kafka-images.sh
         fsGroup: 65534
       initContainers:
       - name: init-config
-        # Any image with bash and sed
         image: ghcr.io/yolean/kafka:4.4.0-kafka-storage
         env:
         # broker.rack. Empty before Kubernetes 1.35, which copies the node's zone label to the pod
@@ -32,7 +30,6 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.labels['topology.kubernetes.io/zone']
-        # The OUTSIDE listener's address, see ../outside-services
         - name: OUTSIDE_HOST
           valueFrom:
             fieldRef:
@@ -47,7 +44,6 @@ spec:
           mountPath: /etc/kafka-configmap
         - name: config
           mountPath: /etc/kafka
-      # Formats an empty data volume, and is a no-op on a formatted one
       - name: storage-format
         image: ghcr.io/yolean/kafka:4.4.0-kafka-storage
         env:
@@ -66,7 +62,6 @@ spec:
           mountPath: /var/lib/kafka/data
       containers:
       - name: broker
-        # The entrypoint is the java command, see ../kafka-images.sh, and args are kafka.Kafka's
         image: ghcr.io/yolean/kafka:4.4.0-kafka-server-start
         env:
         - name: POD_NAME
