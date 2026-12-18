@@ -1,27 +1,12 @@
 # Export metrics to Prometheus
 
-JMX is already [enabled](https://github.com/Yolean/kubernetes-kafka/pull/96) for broker pods (TODO extract to kustomization). There's many ways to use JMX. For example [Kafka Manager](../yahoo-kafka-manager/) uses it to display current broker traffic.
-
-This folder adds a sidecar to the broker pods that exports selected JMX metrics over HTTP in Prometheus format. To add a container to an existing pod we must use the `patch`command:
-
-Using kubectl 1.14+
-
-```
-kubectl --namespace kafka apply -k prometheus/
-```
-
-Using pre-1.14 kubectl:
-
-```
-kubectl --namespace kafka apply -f prometheus/10-metrics-config.yml 
-kubectl --namespace kafka patch statefulset kafka --patch "$(cat prometheus/50-kafka-jmx-exporter-patch.yml )"
-```
+A [kustomize component](https://kubectl.docs.kubernetes.io/guides/config_management/components/) that runs Prometheus' [JMX exporter](https://github.com/prometheus/jmx_exporter) as a Java agent in the broker, with metrics on port 5556. The brokers have no remote JMX. `JMX_EXPORTER_ENABLED=false` on the init container `jmx-exporter-agent` turns the agent and its download off, for a cluster without egress. The `metrics` port and the scrape annotations stay, so scrapes then show the targets down. See [../kafka/README.md](../kafka/README.md#metrics).
 
 ## Consumer lag monitoring
 
 See [Burrow](../linkedin-burrow)
-or [Kafka Minion](../consumers-prometheus/)
+or [Kafka Minion](../kminion/)
 
 ## Prometheus Operator
 
-Use the [prometheus-operator](../variants/prometheus-operator/) kustomization.
+A `PodMonitor` that selects `app: kafka`, with `podMetricsEndpoints: [{port: metrics}]`.

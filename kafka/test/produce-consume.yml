@@ -15,7 +15,6 @@ data:
     exec >> /tmp/testlog
     exec 2>&1
 
-    # As low as in kafkacat based test didn't work, but this value can likely be squeezed
     PC_WAIT=2.0
 
     UNIQUE="${HOSTNAME}@$(date -u -Ins)"
@@ -25,7 +24,6 @@ data:
     LAST=$(tail -n 1 /shared/consumed.tmp)
     [ -z "$LAST" ] && echo "Nothing consumed yet" && exit 1
 
-    # Haven't found how to get message timestamp in console-consumer, see kafkacat based test instead
     LAST_MSG=$LAST
 
     if [[ "$LAST_MSG" != *"$UNIQUE" ]]; then
@@ -55,19 +53,22 @@ spec:
     spec:
       containers:
       - name: topic-create
-        image: solsson/kafka:native-cli@sha256:fbf29c59182fb87921c5199783d2d5796856ecbfe34a9c03eca658b3cf50f3c4
+        image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
         command:
-        - ./bin/kafka-topics.sh
-        - --zookeeper
-        -   zookeeper.kafka.svc.cluster.local:2181
+        - /opt/kafka/bin/kafka-topics.sh
+        - --bootstrap-server
+        -   bootstrap.kafka:9092
         - --create
         - --if-not-exists
         - --topic
         -   test-produce-consume
+        env:
+        - name: KAFKA_HEAP_OPTS
+          value: -Xmx64m
         resources:
           limits:
             cpu: 100m
-            memory: 20Mi
+            memory: 200Mi
       restartPolicy: Never
 ---
 apiVersion: apps/v1
@@ -95,56 +96,60 @@ spec:
     spec:
       containers:
       - name: producer
-        image: solsson/kafka:2.4.1@sha256:79761e15919b4fe9857ec00313c9df799918ad0340b684c0163ab7035907bb5a
+        image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
         env:
         - name: BOOTSTRAP
           value: bootstrap.kafka:9092
         - name: ACKS
           # -1 means use brokers' min.insync.replicas
           value: "-1"
+        - name: KAFKA_HEAP_OPTS
+          value: -Xmx64m
         command:
         - /bin/bash
         - -cex
         - >
           echo "--- start $HOSTNAME $(date --iso-8601='ns' -u) ---" >> /shared/produce.tmp
           ;
-          ./bin/kafka-topics.sh --zookeeper zookeeper.kafka:2181 --describe --topic test-produce-consume
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server $BOOTSTRAP --describe --topic test-produce-consume
           ;
           tail -f /shared/produce.tmp |
-          ./bin/kafka-console-producer.sh --broker-list $BOOTSTRAP --topic test-produce-consume --producer-property "acks=$ACKS"
+          /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server $BOOTSTRAP --topic test-produce-consume --producer-property "acks=$ACKS"
           ;
         resources:
           limits:
             cpu: 100m
-            memory: 120Mi
+            memory: 200Mi
         volumeMounts:
         - name: config
           mountPath: /test
         - name: shared
           mountPath: /shared
       - name: consumer
-        image: solsson/kafka:2.4.1@sha256:79761e15919b4fe9857ec00313c9df799918ad0340b684c0163ab7035907bb5a
+        image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
         env:
         - name: BOOTSTRAP
           value: bootstrap.kafka:9092
+        - name: KAFKA_HEAP_OPTS
+          value: -Xmx64m
         command:
         - /bin/bash
         - -cex
         - >
-          ./bin/kafka-console-consumer.sh --bootstrap-server $BOOTSTRAP --topic test-produce-consume |
+          /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server $BOOTSTRAP --topic test-produce-consume |
           tee /shared/consumed.tmp
           ;
         resources:
           limits:
             cpu: 100m
-            memory: 140Mi
+            memory: 200Mi
         volumeMounts:
         - name: config
           mountPath: /test
         - name: shared
           mountPath: /shared
       - name: testcase
-        image: solsson/kafkacat@sha256:7a5961f861ddad53c25227511b9f36a5c13bc43296470b383be2f3e8e3a506f4
+        image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
         env:
         - name: BOOTSTRAP
           value: bootstrap.kafka:9092
@@ -160,6 +165,8 @@ spec:
             - /test/test.sh
           initialDelaySeconds: 10
           periodSeconds: 10
+          # test.sh waits PC_WAIT for the consumer
+          timeoutSeconds: 5
         livenessProbe:
           exec:
             command:
@@ -169,7 +176,7 @@ spec:
         resources:
           limits:
             cpu: 100m
-            memory: 100Mi
+            memory: 50Mi
         volumeMounts:
         - name: config
           mountPath: /test

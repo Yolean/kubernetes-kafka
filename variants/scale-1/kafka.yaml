@@ -4,3 +4,34 @@ metadata:
   name: kafka
 spec:
   replicas: 1
+  template:
+    spec:
+      containers:
+      - name: broker
+        env:
+        - name: KAFKA_CONTROLLER_QUORUM_VOTERS
+          value: 0@kafka-0.kafka:9093
+        - name: KAFKA_DEFAULT_REPLICATION_FACTOR
+          value: "1"
+        - name: KAFKA_MIN_INSYNC_REPLICAS
+          value: "1"
+        - name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR
+          value: "1"
+        - name: KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS
+          value: "1"
+        - name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR
+          value: "1"
+        - name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR
+          value: "1"
+        - name: KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR
+          value: "1"
+        - name: KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR
+          value: "1"
+        - name: KAFKA_OPTS
+          value: -Xmx256m
+        resources:
+          limits:
+            # This limit was intentionally set low as a reminder that
+            # the entire Yolean/kubernetes-kafka is meant to be tweaked
+            # before you run production workloads
+            memory: 600Mi

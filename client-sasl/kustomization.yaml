@@ -1,0 +1,31 @@
+# The CLIENT listener on 9095, for clients that authenticate with SASL SCRAM-SHA-512:
+# SASL_SSL with ../tls, SASL_PLAINTEXT without. See ../kafka/README.md.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+- path: kafka-client.yaml
+# By selector, so that a kustomization that has removed one of the Services can still add this
+- target:
+    kind: Service
+    name: bootstrap
+  patch: |-
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: bootstrap
+    spec:
+      ports:
+      - name: client
+        port: 9095
+- target:
+    kind: Service
+    name: kafka
+  patch: |-
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: kafka
+    spec:
+      ports:
+      - name: client
+        port: 9095

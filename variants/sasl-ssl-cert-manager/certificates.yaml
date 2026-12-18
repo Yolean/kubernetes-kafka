@@ -1,0 +1,67 @@
+# A CA of its own: whoever can sign with it is trusted by every client, and can pose as a broker
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: kafka-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: kafka-ca
+spec:
+  isCA: true
+  commonName: kafka-ca
+  secretName: kafka-ca
+  duration: 87600h
+  privateKey:
+    algorithm: RSA
+    size: 2048
+    # Brokers read ca.crt when they start, so a renewed CA keeps the key they trust
+    rotationPolicy: Never
+  issuerRef:
+    name: kafka-selfsigned
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: kafka-ca
+spec:
+  ca:
+    secretName: kafka-ca
+---
+# One certificate for all brokers, as every pod of the StatefulSet mounts the same Secret.
+# It is also their client certificate on INTERNAL and CONTROLLER, so its subject is the
+# brokers' principal: User:CN=kafka-broker, to be listed in super.users with an authorizer.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: kafka-broker
+spec:
+  secretName: kafka-broker-tls
+  commonName: kafka-broker
+  dnsNames:
+  # Each broker's advertised name under the headless Service
+  - "*.kafka.kafka.svc.cluster.local"
+  - bootstrap.kafka.svc.cluster.local
+  - bootstrap.kafka.svc
+  - bootstrap.kafka
+  usages:
+  - digital signature
+  - key encipherment
+  - server auth
+  - client auth
+  privateKey:
+    algorithm: RSA
+    size: 2048
+    # Kafka's PEM key stores read PKCS#8
+    encoding: PKCS8
+    rotationPolicy: Always
+  # tls-combined.pem: the key and the chain, the brokers' key store
+  additionalOutputFormats:
+  - type: CombinedPEM
+  issuerRef:
+    name: kafka-ca
+    kind: Issuer

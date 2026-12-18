@@ -14,15 +14,22 @@ To quote [@arthurk](https://github.com/Yolean/kubernetes-kafka/issues/82#issueco
 We suggest you `apply -f` manifests in the following order:
  * [namespace](./00-namespace.yml)
  * [./rbac-namespace-default](./rbac-namespace-default/)
- * [./zookeeper](./zookeeper/)
  * [./kafka](./kafka/)
 
 That'll give you client "bootstrap" `bootstrap.kafka.svc.cluster.local:9092`.
 
+Brokers replicate over the `INTERNAL` listener on 9091, not 9092. Upgrading a running cluster from an earlier v8 revision isn't covered. See [./kafka](./kafka/README.md#upgrading-from-an-earlier-revision).
+
+Clients that authenticate with SASL SCRAM on 9095, TLS with certificates from cert-manager, mutual TLS between brokers and the JMX exporter are options, see [./kafka](./kafka/README.md#options).
+
+Since v8 Kafka runs in [KRaft](https://kafka.apache.org/44/operations/kraft/) mode, without ZooKeeper, on the official [apache/kafka](https://hub.docker.com/r/apache/kafka) image. See [./kafka](./kafka/) for how it's configured and [./native](./native/) for brokers on [apache/kafka-native](https://hub.docker.com/r/apache/kafka-native).
+
+The add-ons further down, and [./zookeeper](./zookeeper/) that they connect to, are from the ZooKeeper era and haven't been ported to v8 yet.
+
 ## Fork
 
 Our only dependency is `kubectl`. Not because we dislike Helm or Operators, but because we think plain manifests make it easier to collaborate.
-If you begin to rely on this kafka setup we recommend you fork, for example to edit [broker config](https://github.com/Yolean/kubernetes-kafka/blob/master/kafka/10broker-config.yml#L47).
+If you begin to rely on this kafka setup we recommend you fork, for example to edit [broker config](https://github.com/Yolean/kubernetes-kafka/blob/main/kafka/10broker-config.yml).
 
 ## Kustomize
 
@@ -35,28 +42,28 @@ Variants also include examples of how to configure volumes for GKE, AWS and AKS 
 
 ```
 kubectl create namespace kafka && \
-kubectl apply -k github.com/Yolean/kubernetes-kafka/variants/dev-small/?ref=v6.0.3
+kubectl apply -k github.com/Yolean/kubernetes-kafka/variants/dev-small/?ref=v8.0.0
 ```
 
-When all pods are Ready, test with for example `kafkacat -b localhost:9094 -L` over `kubectl -n kafka port-forward kafka-0 9094`.
+When all pods are Ready, test with for example `bin/kafka-topics.sh --bootstrap-server localhost:9094 --list` from a [Kafka distribution](https://kafka.apache.org/downloads) over `kubectl -n kafka port-forward kafka-0 9094`.
 
 ### Maintaining your own kustomization
 
 Start your variant as a new folder in your choice of version control, with a base `kustomization.yaml` pointing to a tag or revision in this repository:
 
 ```
-bases:
-- github.com/Yolean/kubernetes-kafka/rbac-namespace-default/?ref=60d01b5
-- github.com/Yolean/kubernetes-kafka/kafka/?ref=60d01b5
-- github.com/Yolean/kubernetes-kafka/zookeeper/?ref=60d01b5
+resources:
+- github.com/Yolean/kubernetes-kafka/rbac-namespace-default/?ref=v8.0.0
+- github.com/Yolean/kubernetes-kafka/kafka/?ref=v8.0.0
 ```
 
-Then pick and chose from patches our [example variants](https://github.com/Yolean/kubernetes-kafka/tree/master/variants) to tailor your Kafka setup.
+Then pick and chose from patches our [example variants](https://github.com/Yolean/kubernetes-kafka/tree/main/variants) to tailor your Kafka setup.
 
 ## Version history
 
 | tag    | k8s ≥ | highlights  |
 | ------ | ----- | ----------- |
+| v8.0.0 | 1.25+ | Breaking: Kafka 4.4.0 in KRaft mode, no ZooKeeper, on the official apache/kafka images. A new cluster: brokers can't start from v7 data |
 | v7.0.0 | 1.15+ | [Breaking](https://github.com/Yolean/kubernetes-kafka/pull/311#issuecomment-657181714) with [nonroot](./nonroot/) and [native](./native/) bases |
 | v6.0.x | 1.13+ | Kafka [2.4.0](https://github.com/Yolean/kubernetes-kafka/pull/297) + [standard storage class](https://github.com/Yolean/kubernetes-kafka/pull/294) |
 | v6.0.0 | 1.11+ | Kafka 2.2.0 + `apply -k` (kubectl 1.14+) + [#270](https://github.com/Yolean/kubernetes-kafka/pull/270) |
@@ -72,10 +79,9 @@ Then pick and chose from patches our [example variants](https://github.com/Yolea
 ## Monitoring
 
 Have a look at:
- * [./prometheus](./prometheus/)
+ * [./prometheus](./prometheus/), the JMX exporter as a Java agent
+ * [./kminion](./kminion/)
  * [./linkedin-burrow](./linkedin-burrow/)
- * [./consumers-prometheus](./consumers-prometheus/)
- * [or plain JMX](https://github.com/Yolean/kubernetes-kafka/pull/96)
  * what's happening in the [monitoring](https://github.com/Yolean/kubernetes-kafka/labels/monitoring) label.
  * Note that this repo is intentionally light on [automation](https://github.com/Yolean/kubernetes-kafka/labels/automation). We think every SRE team must build the operational knowledge first. But there is an example of a [Cruise Control](./cruise-control/) setup.
 

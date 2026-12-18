@@ -1,3 +1,9 @@
 resources:
 - kminion-service.yaml
 - kminion.yaml
+
+# .github/workflows/images.yaml mirrors this image, multi-arch,
+# to ghcr.io/yolean/kminion with the tag given here.
+images:
+- name: redpandadata/kminion
+  newTag: v2.6.1@sha256:3ff1631c0258d8828049927e57c8450cda620219960913e4ba204942ed003c91

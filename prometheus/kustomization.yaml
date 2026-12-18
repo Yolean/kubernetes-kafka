@@ -1,9 +1,8 @@
-bases:
-# This kustomization needs to depend on one with kafka in it, to add the sidecar,
-# but it needs to be the kafka from the chosen variant, as ../kafka here would override other kustomizations
-#- ../kafka
-#- ../variants/scale-1
+# Prometheus' JMX exporter as a Java agent in the broker, metrics on port 5556. See ../kafka/README.md.
+# JVM image only: ../native brokers can't load a Java agent.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
 resources:
-- 10-metrics-config.yml
-patchesStrategicMerge:
-- 50-kafka-jmx-exporter-patch.yml
+- jmx-exporter.yaml
+patches:
+- path: kafka-jmx-exporter.yaml
