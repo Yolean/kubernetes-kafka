@@ -18,6 +18,7 @@ spec:
       annotations:
     spec:
       terminationGracePeriodSeconds: 30
+      enableServiceLinks: false
       securityContext:
         # nogroup, for the images' nonroot user, see ../kafka-images.sh
         fsGroup: 65534
