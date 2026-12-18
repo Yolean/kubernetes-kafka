@@ -7,6 +7,4 @@ spec:
     spec:
       containers:
       - name: broker
-        env:
-        - name: JMX_PORT
-          value: ""
+        image: ghcr.io/yolean/kafka:4.4.0-kafka-server-start-native

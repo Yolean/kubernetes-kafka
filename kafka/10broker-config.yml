@@ -7,40 +7,24 @@ data:
     #!/bin/bash
     set -e
     set -x
-    cp /etc/kafka-configmap/log4j.properties /etc/kafka/
+    cp /etc/kafka-configmap/log4j2.yaml /etc/kafka/
 
     KAFKA_BROKER_ID=${HOSTNAME##*-}
-    SEDS=("s/#init#broker.id=#init#/broker.id=$KAFKA_BROKER_ID/")
-    LABELS="kafka-broker-id=$KAFKA_BROKER_ID"
-    ANNOTATIONS=""
+    SEDS=("s/#init#node.id=#init#/node.id=$KAFKA_BROKER_ID/")
 
-    hash kubectl 2>/dev/null || {
-      SEDS+=("s/#init#broker.rack=#init#/#init#broker.rack=# kubectl not found in path/")
-    } && {
-      ZONE=$(kubectl get node "$NODE_NAME" -o=go-template='{{index .metadata.labels "topology.kubernetes.io/zone"}}')
-      if [ "x$ZONE" == "x<no value>" ]; then
-        SEDS+=("s/#init#broker.rack=#init#/#init#broker.rack=# zone label not found for node $NODE_NAME/")
-      else
-        SEDS+=("s/#init#broker.rack=#init#/broker.rack=$ZONE/")
-        LABELS="$LABELS kafka-broker-rack=$ZONE"
-      fi
+    if [ -z "$TOPOLOGY_ZONE" ]; then
+      SEDS+=("s/#init#broker.rack=#init#/#init#broker.rack=# no zone label on the pod, which Kubernetes 1.35+ copies from the node/")
+    else
+      SEDS+=("s/#init#broker.rack=#init#/broker.rack=$TOPOLOGY_ZONE/")
+    fi
 
-      [ -z "$ADVERTISE_ADDR" ] && echo "ADVERTISE_ADDR is empty, will advertise detected DNS name"
-      OUTSIDE_HOST=$(kubectl get node "$NODE_NAME" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
-      OUTSIDE_PORT=$((32400 + ${KAFKA_BROKER_ID}))
-      SEDS+=("s|#init#advertised.listeners=PLAINTEXT://#init#|advertised.listeners=PLAINTEXT://${ADVERTISE_ADDR}:9092,OUTSIDE://${OUTSIDE_HOST}:${OUTSIDE_PORT}|")
-      ANNOTATIONS="$ANNOTATIONS kafka-listener-outside-host=$OUTSIDE_HOST kafka-listener-outside-port=$OUTSIDE_PORT"
+    [ -z "$ADVERTISE_ADDR" ] && echo "ADVERTISE_ADDR is empty, will advertise detected DNS name"
+    OUTSIDE_PORT=$((32400 + ${KAFKA_BROKER_ID}))
+    SEDS+=("s|#init#advertised.listeners=PLAINTEXT://#init#|advertised.listeners=PLAINTEXT://${ADVERTISE_ADDR}:9092,OUTSIDE://${OUTSIDE_HOST}:${OUTSIDE_PORT}|")
 
-      if [ ! -z "$LABELS" ]; then
-        kubectl -n $POD_NAMESPACE label pod $POD_NAME $LABELS || echo "Failed to label $POD_NAMESPACE.$POD_NAME - RBAC issue?"
-      fi
-      if [ ! -z "$ANNOTATIONS" ]; then
-        kubectl -n $POD_NAMESPACE annotate pod $POD_NAME $ANNOTATIONS || echo "Failed to annotate $POD_NAMESPACE.$POD_NAME - RBAC issue?"
-      fi
-    }
     printf '%s\n' "${SEDS[@]}" | sed -f - /etc/kafka-configmap/server.properties > /etc/kafka/server.properties.tmp
     [ $? -eq 0 ] && mv /etc/kafka/server.properties.tmp /etc/kafka/server.properties
-    ln -s /etc/kafka/server.properties /etc/kafka/server.properties.$POD_NAME
+    ln -sf /etc/kafka/server.properties /etc/kafka/server.properties.$POD_NAME
 
   server.properties: |-
     ############################# Log Basics #############################
@@ -67,7 +51,7 @@ data:
     ############################# Server Basics #############################
 
     # The id of the broker. This must be set to a unique integer for each broker.
-    #init#broker.id=#init#
+    #init#node.id=#init#
 
     #init#broker.rack=#init#
 
@@ -80,7 +64,7 @@ data:
     #   EXAMPLE:
     #     listeners = PLAINTEXT://your.host.name:9092
     #listeners=PLAINTEXT://:9092
-    listeners=PLAINTEXT://:9092,OUTSIDE://:9094
+    listeners=PLAINTEXT://:9092,OUTSIDE://:9094,CONTROLLER://:9093
 
     # Hostname and port the broker will advertise to producers and consumers. If not set, 
     # it uses the value for "listeners" if configured.  Otherwise, it will use the value
@@ -90,7 +74,7 @@ data:
 
     # Maps listener names to security protocols, the default is for them to be the same. See the config documentation for more details
     #listener.security.protocol.map=PLAINTEXT:PLAINTEXT,SSL:SSL,SASL_PLAINTEXT:SASL_PLAINTEXT,SASL_SSL:SASL_SSL
-    listener.security.protocol.map=PLAINTEXT:PLAINTEXT,SSL:SSL,SASL_PLAINTEXT:SASL_PLAINTEXT,SASL_SSL:SASL_SSL,OUTSIDE:PLAINTEXT
+    listener.security.protocol.map=PLAINTEXT:PLAINTEXT,SSL:SSL,SASL_PLAINTEXT:SASL_PLAINTEXT,SASL_SSL:SASL_SSL,OUTSIDE:PLAINTEXT,CONTROLLER:PLAINTEXT
     inter.broker.listener.name=PLAINTEXT
 
     # The number of threads that the server uses for receiving requests from the network and sending responses to the network
@@ -156,18 +140,13 @@ data:
     # to the retention policies
     #log.retention.check.interval.ms=300000
 
-    ############################# Zookeeper #############################
+    ############################# KRaft #############################
 
-    # Zookeeper connection string (see zookeeper docs for details).
-    # This is a comma separated host:port pairs, each corresponding to a zk
-    # server. e.g. "127.0.0.1:3000,127.0.0.1:3001,127.0.0.1:3002".
-    # You can also append an optional chroot string to the urls to specify the
-    # root directory for all kafka znodes.
-    zookeeper.connect=zookeeper:2181
-
-    # Timeout in ms for connecting to zookeeper
-    #zookeeper.connection.timeout.ms=18000
-
+    # Every pod is both broker and controller, with a static quorum that names every pod.
+    # A variant that changes replicas overrides the voters.
+    process.roles=broker,controller
+    controller.listener.names=CONTROLLER
+    controller.quorum.voters=0@kafka-0.kafka:9093,1@kafka-1.kafka:9093,2@kafka-2.kafka:9093
 
     ############################# Group Coordinator Settings #############################
 
@@ -178,80 +157,22 @@ data:
     # However, in production environments the default value of 3 seconds is more suitable as this will help to avoid unnecessary, and potentially expensive, rebalances during application startup.
     #group.initial.rebalance.delay.ms=0
 
-  log4j.properties: |-
-    # Unspecified loggers and loggers with additivity=true output to server.log and stdout
-    # Note that INFO only applies to unspecified loggers, the log level of the child logger is used otherwise
-    log4j.rootLogger=INFO, stdout
-
-    log4j.appender.stdout=org.apache.log4j.ConsoleAppender
-    log4j.appender.stdout.layout=org.apache.log4j.PatternLayout
-    log4j.appender.stdout.layout.ConversionPattern=[%d] %p %m (%c)%n
-
-    log4j.appender.kafkaAppender=org.apache.log4j.DailyRollingFileAppender
-    log4j.appender.kafkaAppender.DatePattern='.'yyyy-MM-dd-HH
-    log4j.appender.kafkaAppender.File=${kafka.logs.dir}/server.log
-    log4j.appender.kafkaAppender.layout=org.apache.log4j.PatternLayout
-    log4j.appender.kafkaAppender.layout.ConversionPattern=[%d] %p %m (%c)%n
-
-    log4j.appender.stateChangeAppender=org.apache.log4j.DailyRollingFileAppender
-    log4j.appender.stateChangeAppender.DatePattern='.'yyyy-MM-dd-HH
-    log4j.appender.stateChangeAppender.File=${kafka.logs.dir}/state-change.log
-    log4j.appender.stateChangeAppender.layout=org.apache.log4j.PatternLayout
-    log4j.appender.stateChangeAppender.layout.ConversionPattern=[%d] %p %m (%c)%n
-
-    log4j.appender.requestAppender=org.apache.log4j.DailyRollingFileAppender
-    log4j.appender.requestAppender.DatePattern='.'yyyy-MM-dd-HH
-    log4j.appender.requestAppender.File=${kafka.logs.dir}/kafka-request.log
-    log4j.appender.requestAppender.layout=org.apache.log4j.PatternLayout
-    log4j.appender.requestAppender.layout.ConversionPattern=[%d] %p %m (%c)%n
-
-    log4j.appender.cleanerAppender=org.apache.log4j.DailyRollingFileAppender
-    log4j.appender.cleanerAppender.DatePattern='.'yyyy-MM-dd-HH
-    log4j.appender.cleanerAppender.File=${kafka.logs.dir}/log-cleaner.log
-    log4j.appender.cleanerAppender.layout=org.apache.log4j.PatternLayout
-    log4j.appender.cleanerAppender.layout.ConversionPattern=[%d] %p %m (%c)%n
-
-    log4j.appender.controllerAppender=org.apache.log4j.DailyRollingFileAppender
-    log4j.appender.controllerAppender.DatePattern='.'yyyy-MM-dd-HH
-    log4j.appender.controllerAppender.File=${kafka.logs.dir}/controller.log
-    log4j.appender.controllerAppender.layout=org.apache.log4j.PatternLayout
-    log4j.appender.controllerAppender.layout.ConversionPattern=[%d] %p %m (%c)%n
-
-    log4j.appender.authorizerAppender=org.apache.log4j.DailyRollingFileAppender
-    log4j.appender.authorizerAppender.DatePattern='.'yyyy-MM-dd-HH
-    log4j.appender.authorizerAppender.File=${kafka.logs.dir}/kafka-authorizer.log
-    log4j.appender.authorizerAppender.layout=org.apache.log4j.PatternLayout
-    log4j.appender.authorizerAppender.layout.ConversionPattern=[%d] %p %m (%c)%n
-
-    # Change the two lines below to adjust ZK client logging
-    log4j.logger.org.I0Itec.zkclient.ZkClient=INFO
-    log4j.logger.org.apache.zookeeper=INFO
-
-    # Change the two lines below to adjust the general broker logging level (output to server.log and stdout)
-    log4j.logger.kafka=INFO
-    log4j.logger.org.apache.kafka=INFO
-
-    # Change to DEBUG or TRACE to enable request logging
-    log4j.logger.kafka.request.logger=WARN, requestAppender
-    log4j.additivity.kafka.request.logger=false
-
-    # Uncomment the lines below and change log4j.logger.kafka.network.RequestChannel$ to TRACE for additional output
-    # related to the handling of requests
-    #log4j.logger.kafka.network.Processor=TRACE, requestAppender
-    #log4j.logger.kafka.server.KafkaApis=TRACE, requestAppender
-    #log4j.additivity.kafka.server.KafkaApis=false
-    log4j.logger.kafka.network.RequestChannel$=WARN, requestAppender
-    log4j.additivity.kafka.network.RequestChannel$=false
-
-    log4j.logger.kafka.controller=TRACE, controllerAppender
-    log4j.additivity.kafka.controller=false
-
-    log4j.logger.kafka.log.LogCleaner=INFO, cleanerAppender
-    log4j.additivity.kafka.log.LogCleaner=false
-
-    log4j.logger.state.change.logger=TRACE, stateChangeAppender
-    log4j.additivity.state.change.logger=false
-
-    # Change to DEBUG to enable audit log for the authorizer
-    log4j.logger.kafka.authorizer.logger=WARN, authorizerAppender
-    log4j.additivity.kafka.authorizer.logger=false
+  log4j2.yaml: |-
+    Configuration:
+      Appenders:
+        Console:
+          name: STDOUT
+          PatternLayout:
+            pattern: "[%d] %p %m (%c)%n"
+      Loggers:
+        Root:
+          level: INFO
+          AppenderRef:
+            - ref: STDOUT
+        Logger:
+          - name: kafka.request.logger
+            level: WARN
+          - name: kafka.network.RequestChannel$
+            level: WARN
+          - name: kafka.authorizer.logger
+            level: WARN

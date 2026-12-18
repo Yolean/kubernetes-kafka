@@ -1,5 +1,7 @@
 [
   {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--override"},
+  {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "controller.quorum.voters=0@kafka-0.kafka:9093,1@kafka-1.kafka:9093"},
+  {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--override"},
   {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "default.replication.factor=2"},
   {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--override"},
   {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "min.insync.replicas=2"},

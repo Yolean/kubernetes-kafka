@@ -18,57 +18,68 @@ spec:
       annotations:
     spec:
       terminationGracePeriodSeconds: 30
+      securityContext:
+        # nogroup, for the images' nonroot user, see ../kafka-images.sh
+        fsGroup: 65534
       initContainers:
       - name: init-config
-        image: solsson/kafka:initutils@sha256:8988aca5b34feabe8d7d4e368f74b2ede398f692c7e99a38b262a938d475812c
+        # Any image with bash and sed
+        image: ghcr.io/yolean/kafka:4.4.0-kafka-storage
         env:
-        - name: NODE_NAME
+        # broker.rack. Empty before Kubernetes 1.35, which copies the node's zone label to the pod
+        - name: TOPOLOGY_ZONE
           valueFrom:
             fieldRef:
-              fieldPath: spec.nodeName
+              fieldPath: metadata.labels['topology.kubernetes.io/zone']
+        # The OUTSIDE listener's address, see ../outside-services
+        - name: OUTSIDE_HOST
+          valueFrom:
+            fieldRef:
+              fieldPath: status.hostIP
         - name: POD_NAME
           valueFrom:
             fieldRef:
               fieldPath: metadata.name
-        - name: POD_NAMESPACE
-          valueFrom:
-            fieldRef:
-              fieldPath: metadata.namespace
         command: ['/bin/bash', '/etc/kafka-configmap/init.sh']
         volumeMounts:
         - name: configmap
           mountPath: /etc/kafka-configmap
         - name: config
           mountPath: /etc/kafka
-        - name: extensions
-          mountPath: /opt/kafka/libs/extensions
+      # Formats an empty data volume, and is a no-op on a formatted one
+      - name: storage-format
+        image: ghcr.io/yolean/kafka:4.4.0-kafka-storage
+        env:
+        # Stored in each broker's meta.properties. Set your own for each cluster, using kafka-storage.sh random-uuid.
+        - name: CLUSTER_ID
+          value: eAY5rc0mTwiN7okQt3CW3Q
+        args:
+        - format
+        - --ignore-formatted
+        - --cluster-id=$(CLUSTER_ID)
+        - --config=/etc/kafka/server.properties
+        volumeMounts:
+        - name: config
+          mountPath: /etc/kafka
+        - name: data
+          mountPath: /var/lib/kafka/data
       containers:
       - name: broker
-        image: solsson/kafka:2.5.1@sha256:5c52620bd8e1bcd47805eb8ca285843168e1684aa27f1ae11ce330c3e12f6b0c
+        # The entrypoint is the java command, see ../kafka-images.sh, and args are kafka.Kafka's
+        image: ghcr.io/yolean/kafka:4.4.0-kafka-server-start
         env:
         - name: POD_NAME
           valueFrom:
             fieldRef:
               fieldPath: metadata.name
-        - name: POD_NAMESPACE
-          valueFrom:
-            fieldRef:
-              fieldPath: metadata.namespace
-        - name: CLASSPATH
-          value: /opt/kafka/libs/extensions/*
-        - name: KAFKA_LOG4J_OPTS
-          value: -Dlog4j.configuration=file:/etc/kafka/log4j.properties
-        - name: JMX_PORT
-          value: "5555"
         ports:
         - name: inside
           containerPort: 9092
+        - name: controller
+          containerPort: 9093
         - name: outside
           containerPort: 9094
-        - name: jmx
-          containerPort: 5555
-        command:
-        - ./bin/kafka-server-start.sh
+        args:
         - /etc/kafka/server.properties.$(POD_NAME)
         lifecycle:
           preStop:
@@ -92,15 +103,11 @@ spec:
           mountPath: /etc/kafka
         - name: data
           mountPath: /var/lib/kafka/data
-        - name: extensions
-          mountPath: /opt/kafka/libs/extensions
       volumes:
       - name: configmap
         configMap:
           name: broker-config
       - name: config
-        emptyDir: {}
-      - name: extensions
         emptyDir: {}
   volumeClaimTemplates:
   - metadata:

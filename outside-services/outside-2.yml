@@ -5,7 +5,7 @@ metadata:
 spec:
   selector:
     app: kafka
-    kafka-broker-id: "2"
+    apps.kubernetes.io/pod-index: "2"
   ports:
   - protocol: TCP
     targetPort: 9094
