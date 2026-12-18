@@ -19,10 +19,69 @@ data:
     fi
 
     [ -z "$ADVERTISE_ADDR" ] && echo "ADVERTISE_ADDR is empty, will advertise detected DNS name"
-    OUTSIDE_PORT=$((32400 + ${KAFKA_BROKER_ID}))
-    SEDS+=("s|#init#advertised.listeners=PLAINTEXT://#init#|advertised.listeners=PLAINTEXT://${ADVERTISE_ADDR}:9092,OUTSIDE://${OUTSIDE_HOST}:${OUTSIDE_PORT}|")
+    LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093
+    ADVERTISED=PLAINTEXT://${ADVERTISE_ADDR}:9092
+    PROTOCOLS=PLAINTEXT:PLAINTEXT,OUTSIDE:PLAINTEXT
+    INTER_BROKER=PLAINTEXT
+    PROPS=()
+    if [ -n "$OUTSIDE_HOST" ]; then
+      OUTSIDE_PORT=$((32400 + ${KAFKA_BROKER_ID}))
+      LISTENERS=$LISTENERS,OUTSIDE://:9094
+      ADVERTISED=$ADVERTISED,OUTSIDE://${OUTSIDE_HOST}:${OUTSIDE_PORT}
+    fi
 
-    printf '%s\n' "${SEDS[@]}" | sed -f - /etc/kafka-configmap/server.properties > /etc/kafka/server.properties.tmp
+    # See ../tls
+    TLS_DIR=/etc/kafka-tls
+    if [ -d $TLS_DIR ]; then
+      [ -f $TLS_DIR/tls-combined.pem ] && [ -f $TLS_DIR/ca.crt ] || { echo "$TLS_DIR needs tls-combined.pem and ca.crt" >&2; exit 1; }
+      LISTENERS=$LISTENERS,INTERNAL://:9091
+      ADVERTISED=$ADVERTISED,INTERNAL://${ADVERTISE_ADDR:-$(hostname -f)}:9091
+      PROTOCOLS=$PROTOCOLS,INTERNAL:SSL,CONTROLLER:SSL
+      INTER_BROKER=INTERNAL
+      for L in internal controller; do
+        PROPS+=(
+          listener.name.$L.ssl.keystore.type=PEM
+          listener.name.$L.ssl.keystore.location=$TLS_DIR/tls-combined.pem
+          listener.name.$L.ssl.truststore.type=PEM
+          listener.name.$L.ssl.truststore.location=$TLS_DIR/ca.crt
+          listener.name.$L.ssl.client.auth=required)
+      done
+      printf '%s\n' security.protocol=SSL ssl.keystore.type=PEM ssl.keystore.location=$TLS_DIR/tls-combined.pem \
+        ssl.truststore.type=PEM ssl.truststore.location=$TLS_DIR/ca.crt > /etc/kafka/internal-client.properties
+    else
+      PROTOCOLS=$PROTOCOLS,CONTROLLER:PLAINTEXT
+    fi
+
+    # See ../client-sasl
+    if [ "$CLIENT_LISTENER" = true ]; then
+      LISTENERS=$LISTENERS,CLIENT://:9095
+      ADVERTISED=$ADVERTISED,CLIENT://${ADVERTISE_ADDR:-$(hostname -f)}:9095
+      PROPS+=(
+        listener.name.client.sasl.enabled.mechanisms=SCRAM-SHA-512
+        "listener.name.client.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required;")
+      if [ -d $TLS_DIR ]; then
+        PROTOCOLS=$PROTOCOLS,CLIENT:SASL_SSL
+        PROPS+=(
+          listener.name.client.ssl.keystore.type=PEM
+          listener.name.client.ssl.keystore.location=$TLS_DIR/tls-combined.pem)
+      else
+        PROTOCOLS=$PROTOCOLS,CLIENT:SASL_PLAINTEXT
+      fi
+    fi
+
+    if [ "$PLAINTEXT_LISTENER" = false ]; then
+      [ "$INTER_BROKER" != PLAINTEXT ] || { echo "PLAINTEXT_LISTENER=false needs ../tls, for replication" >&2; exit 1; }
+      LISTENERS=${LISTENERS#PLAINTEXT://:9092,}
+      ADVERTISED=${ADVERTISED#PLAINTEXT://*:9092,}
+    fi
+
+    SEDS+=(
+      "s|#init#listeners=#init#|listeners=$LISTENERS|"
+      "s|#init#advertised.listeners=#init#|advertised.listeners=$ADVERTISED|"
+      "s|#init#listener.security.protocol.map=#init#|listener.security.protocol.map=$PROTOCOLS|"
+      "s|#init#inter.broker.listener.name=#init#|inter.broker.listener.name=$INTER_BROKER|")
+
+    { printf '%s\n' "${SEDS[@]}" | sed -f - /etc/kafka-configmap/server.properties; echo; [ ${#PROPS[@]} -eq 0 ] || printf '%s\n' "${PROPS[@]}"; } > /etc/kafka/server.properties.tmp
     [ $? -eq 0 ] && mv /etc/kafka/server.properties.tmp /etc/kafka/server.properties
     ln -sf /etc/kafka/server.properties /etc/kafka/server.properties.$POD_NAME
 
@@ -67,18 +126,18 @@ data:
     #   EXAMPLE:
     #     listeners = PLAINTEXT://your.host.name:9092
     #listeners=PLAINTEXT://:9092
-    listeners=PLAINTEXT://:9092,OUTSIDE://:9094,CONTROLLER://:9093
+    #init#listeners=#init#
 
     # Hostname and port the broker will advertise to producers and consumers. If not set, 
     # it uses the value for "listeners" if configured.  Otherwise, it will use the value
     # returned from java.net.InetAddress.getCanonicalHostName().
     #advertised.listeners=PLAINTEXT://your.host.name:9092
-    #init#advertised.listeners=PLAINTEXT://#init#
+    #init#advertised.listeners=#init#
 
     # Maps listener names to security protocols, the default is for them to be the same. See the config documentation for more details
     #listener.security.protocol.map=PLAINTEXT:PLAINTEXT,SSL:SSL,SASL_PLAINTEXT:SASL_PLAINTEXT,SASL_SSL:SASL_SSL
-    listener.security.protocol.map=PLAINTEXT:PLAINTEXT,SSL:SSL,SASL_PLAINTEXT:SASL_PLAINTEXT,SASL_SSL:SASL_SSL,OUTSIDE:PLAINTEXT,CONTROLLER:PLAINTEXT
-    inter.broker.listener.name=PLAINTEXT
+    #init#listener.security.protocol.map=#init#
+    #init#inter.broker.listener.name=#init#
 
     # The number of threads that the server uses for receiving requests from the network and sending responses to the network
     #num.network.threads=3
