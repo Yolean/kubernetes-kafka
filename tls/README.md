@@ -26,6 +26,8 @@ components:
 
 The Secret is what a cert-manager `Certificate` writes, for example `certificates.yaml` with a CA of its own:
 
+The brokers trust every certificate their CA signs, as a broker and controller, and with an authorizer as a super user if its subject is the brokers'. So the CA must sign nothing but the brokers' certificate: not a shared `ClusterIssuer`.
+
 ```yaml
 apiVersion: cert-manager.io/v1
 kind: Issuer
