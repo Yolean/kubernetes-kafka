@@ -69,10 +69,8 @@ Then pick and chose from patches our [example variants](https://github.com/Yolea
 ## Monitoring
 
 Have a look at:
- * [./prometheus](./prometheus/)
  * [./linkedin-burrow](./linkedin-burrow/)
  * [./consumers-prometheus](./consumers-prometheus/)
- * [or plain JMX](https://github.com/Yolean/kubernetes-kafka/pull/96)
  * what's happening in the [monitoring](https://github.com/Yolean/kubernetes-kafka/labels/monitoring) label.
  * Note that this repo is intentionally light on [automation](https://github.com/Yolean/kubernetes-kafka/labels/automation). We think every SRE team must build the operational knowledge first. But there is an example of a [Cruise Control](./cruise-control/) setup.
 
