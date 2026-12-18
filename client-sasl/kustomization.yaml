@@ -1,0 +1,35 @@
+# The CLIENT listener on 9095, SASL SCRAM-SHA-512. See README.md.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+- path: kafka-client.yaml
+- target:
+    kind: Service
+    name: bootstrap
+  patch: |-
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: bootstrap
+    spec:
+      # A Service with more than one port must name each
+      ports:
+      - name: plaintext
+        port: 9092
+      - name: client
+        port: 9095
+- target:
+    kind: Service
+    name: kafka
+  patch: |-
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: kafka
+    spec:
+      # A Service with more than one port must name each
+      ports:
+      - name: plaintext
+        port: 9092
+      - name: client
+        port: 9095
