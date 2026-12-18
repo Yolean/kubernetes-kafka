@@ -43,11 +43,6 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.labels['topology.kubernetes.io/zone']
-        # Read only for OUTSIDE_NODE_ADDRESS_TYPE
-        - name: NODE_NAME
-          valueFrom:
-            fieldRef:
-              fieldPath: spec.nodeName
         - name: POD_NAME
           valueFrom:
             fieldRef:

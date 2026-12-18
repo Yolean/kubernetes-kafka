@@ -1,0 +1,10 @@
+# OUTSIDE listener advertised at an address of the broker's node, as ../outside-services needs.
+# init.sh reads the node, with NODE_NAME and a cluster-scoped grant to get nodes, which only this
+# component gives. ExternalIP by default; a patch on init-config's OUTSIDE_NODE_ADDRESS_TYPE picks
+# another address type, such as InternalIP. See ../kafka/README.md, OUTSIDE.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+- node-reader.yml
+patches:
+- path: kafka-outside-node-address.yaml

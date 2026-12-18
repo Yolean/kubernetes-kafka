@@ -1,7 +1,4 @@
-# Only for OUTSIDE_NODE_ADDRESS_TYPE (../outside-services): init.sh reads the node's address.
-# broker.rack comes from the pod's own label (../kafka/README.md, Rack awareness).
-#
-# Without it, init-config logs: Node lookup failed: RBAC issue? See ../rbac-namespace-default
+# init.sh reads the address of the broker's node, a cluster-scoped read.
 ---
 kind: ClusterRole
 apiVersion: rbac.authorization.k8s.io/v1

@@ -28,10 +28,9 @@ data:
   # TOPOLOGY_ZONE. Kubernetes copies the label from the node to the pod at binding, from 1.35
   # (KEP-4742, feature gate PodTopologyLabelsAdmission); without it there is no broker.rack.
   #
-  # With RBAC from ../rbac-namespace-default it also:
-  #  - labels the pod kafka-broker-id (used by ../outside-services) and kafka-broker-rack
-  #  - with OUTSIDE_NODE_ADDRESS_TYPE, reads the node's address (a cluster-scoped grant)
-  # Without RBAC those steps log a message and the broker starts anyway.
+  # With RBAC from ../rbac-namespace-default it also labels the pod kafka-broker-id (used by
+  # ../outside-services) and kafka-broker-rack. Without it that step logs a message and the
+  # broker starts anyway.
   #
   # Envs to set on this container, all optional:
   #  - ADVERTISE_ADDR: host to advertise for the PLAINTEXT, INTERNAL and CLIENT listeners,
@@ -39,7 +38,8 @@ data:
   #  - CLIENT_LISTENER: true adds the CLIENT listener, see ../client-sasl
   #  - PLAINTEXT_LISTENER: false removes the PLAINTEXT listener
   #  - TLS_DIR: where the broker certificate Secret is mounted, default /etc/kafka/tls
-  #  - OUTSIDE_HOST, or OUTSIDE_NODE_ADDRESS_TYPE (InternalIP, ExternalIP) to take it from the node:
+  #  - OUTSIDE_HOST, or OUTSIDE_NODE_ADDRESS_TYPE (InternalIP, ExternalIP) with NODE_NAME to take
+  #    it from the node, as ../outside-node-address sets them with the RBAC to read nodes:
   #    adds an OUTSIDE listener on container port 9094, advertised at OUTSIDE_HOST:OUTSIDE_PORT
   #  - OUTSIDE_PORT: default 32400 + broker id, matching ../outside-services
   init.sh: |-
@@ -128,11 +128,13 @@ data:
       if [ -n "$NODE_NAME" ]; then
         NODE_JSON=$(api GET "/api/v1/nodes/$NODE_NAME") || {
           NODE_JSON=""
-          echo "Node lookup failed: RBAC issue? See ../rbac-namespace-default"
+          echo "Node lookup failed: RBAC issue? See ../outside-node-address"
         }
+      else
+        echo "OUTSIDE_NODE_ADDRESS_TYPE without NODE_NAME, so no OUTSIDE listener: see ../outside-node-address"
       fi
       OUTSIDE_HOST=$(echo "$NODE_JSON" | grep -o "\"type\":\"$OUTSIDE_NODE_ADDRESS_TYPE\",\"address\":\"[^\"]*\"" | head -n 1 | cut -d'"' -f8 || true)
-      [ -n "$OUTSIDE_HOST" ] || echo "No $OUTSIDE_NODE_ADDRESS_TYPE address found for node $NODE_NAME, so no OUTSIDE listener"
+      [ -n "$OUTSIDE_HOST" ] || [ -z "$NODE_NAME" ] || echo "No $OUTSIDE_NODE_ADDRESS_TYPE address found for node $NODE_NAME, so no OUTSIDE listener"
     fi
     if [ -n "$OUTSIDE_HOST" ]; then
       OUTSIDE_PORT=${OUTSIDE_PORT:-$((32400 + NODE_ID))}
