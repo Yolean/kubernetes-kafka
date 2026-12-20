@@ -1,4 +1,3 @@
-# The native broker takes only a config file, so a variant on this one can't use --override args
 bases:
 - ../kafka
 patchesStrategicMerge:

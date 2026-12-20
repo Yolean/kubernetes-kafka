@@ -124,23 +124,11 @@ A renewed certificate must have the same subject and names, as Kafka refuses oth
 
 ## Only TLS 1.3
 
-Kafka allows TLS 1.2 and 1.3. With the JVM image, an `--override` in the broker's args limits every listener to 1.3:
+Kafka allows TLS 1.2 and 1.3. A line in the [overrides](../kafka/README.md#overrides) limits every listener to 1.3:
 
-```yaml
-patches:
-- target:
-    kind: StatefulSet
-    name: kafka
-  patch: |-
-    - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: --override
-    - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: ssl.enabled.protocols=TLSv1.3
 ```
-
-[../native](../native/) takes no `--override`.
+ssl.enabled.protocols=TLSv1.3
+```
 
 ## Without unauthenticated listeners
 

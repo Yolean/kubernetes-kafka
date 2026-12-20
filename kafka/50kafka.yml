@@ -42,6 +42,8 @@ spec:
         volumeMounts:
         - name: configmap
           mountPath: /etc/kafka-configmap
+        - name: overrides
+          mountPath: /etc/kafka-overrides
         - name: config
           mountPath: /etc/kafka
       - name: storage-format
@@ -106,6 +108,11 @@ spec:
       - name: configmap
         configMap:
           name: broker-config
+      # See README.md, Overrides
+      - name: overrides
+        configMap:
+          name: broker-config-overrides
+          optional: true
       - name: config
         emptyDir: {}
   volumeClaimTemplates:

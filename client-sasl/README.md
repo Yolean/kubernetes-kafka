@@ -42,26 +42,11 @@ ssl.truststore.location=/path/to/ca.crt
 
 ## Authorization
 
-The base has no authorizer, so an authenticated user may do anything, as may every client of `PLAINTEXT` and `OUTSIDE`. With the `StandardAuthorizer`, `super.users` must include the brokers themselves: `User:CN=kafka-broker`, the certificate's subject, with [../tls](../tls/). Without it the brokers are `User:ANONYMOUS`, which is then also everyone on `PLAINTEXT`, `OUTSIDE` and `CONTROLLER`. With the JVM image:
+The base has no authorizer, so an authenticated user may do anything, as may every client of `PLAINTEXT` and `OUTSIDE`. With the `StandardAuthorizer`, `super.users` must include the brokers themselves: `User:CN=kafka-broker`, the certificate's subject, with [../tls](../tls/). Without it the brokers are `User:ANONYMOUS`, which is then also everyone on `PLAINTEXT`, `OUTSIDE` and `CONTROLLER`. In the [overrides](../kafka/README.md#overrides):
 
-```yaml
-patches:
-- target:
-    kind: StatefulSet
-    name: kafka
-  patch: |-
-    - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: --override
-    - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
-    - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: --override
-    - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: super.users=User:CN=kafka-broker
+```
+authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
+super.users=User:CN=kafka-broker
 ```
 
 Then grant users access with `kafka-acls.sh`, over `INTERNAL` as above.

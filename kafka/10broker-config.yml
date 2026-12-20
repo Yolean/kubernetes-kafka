@@ -25,7 +25,8 @@ data:
     INTER_BROKER=PLAINTEXT
     PROPS=()
     if [ -n "$OUTSIDE_HOST" ]; then
-      OUTSIDE_PORT=$((32400 + ${KAFKA_BROKER_ID}))
+      # The default matches ../outside-services
+      OUTSIDE_PORT=${OUTSIDE_PORT:-$((32400 + KAFKA_BROKER_ID))}
       LISTENERS=$LISTENERS,OUTSIDE://:9094
       ADVERTISED=$ADVERTISED,OUTSIDE://${OUTSIDE_HOST}:${OUTSIDE_PORT}
     fi
@@ -82,7 +83,35 @@ data:
       "s|#init#inter.broker.listener.name=#init#|inter.broker.listener.name=$INTER_BROKER|")
 
     { printf '%s\n' "${SEDS[@]}" | sed -f - /etc/kafka-configmap/server.properties; echo; [ ${#PROPS[@]} -eq 0 ] || printf '%s\n' "${PROPS[@]}"; } > /etc/kafka/server.properties.tmp
-    [ $? -eq 0 ] && mv /etc/kafka/server.properties.tmp /etc/kafka/server.properties
+
+    # See README.md, Overrides
+    { set +x; } 2>/dev/null
+    MANAGED=" node.id listeners advertised.listeners listener.security.protocol.map inter.broker.listener.name "
+    for F in /etc/kafka-overrides/*.properties; do
+      [ -f "$F" ] || continue
+      N=0
+      while IFS= read -r LINE || [ -n "$LINE" ]; do
+        N=$((N + 1))
+        LINE=${LINE%$'\r'}
+        LINE=${LINE#"${LINE%%[![:space:]]*}"}
+        case "$LINE" in ''|'#'*|'!'*) continue ;; esac
+        fail() { echo "${F##*/} line $N: $1" >&2; exit 1; }
+        case "$LINE" in *=*) ;; *) fail "not key=value" ;; esac
+        case "$LINE" in *\\) fail "ends with a backslash, which would continue the value on the next line" ;; esac
+        KEY=${LINE%%=*}
+        KEY=${KEY%"${KEY##*[![:space:]]}"}
+        [[ "$KEY" =~ ^[a-zA-Z0-9._-]+$ ]] || fail "the key '$KEY' is not a config name"
+        [[ "$MANAGED" != *" $KEY "* ]] || fail "$KEY is set by this script"
+        if awk -F= -v k="$KEY" '{ sub(/[[:space:]]+$/, "", $1) } $1 == k { f = 1 } END { exit !f }' /etc/kafka/server.properties.tmp; then
+          echo "${F##*/}: $KEY replaces an earlier value"
+        fi
+        echo "$LINE" >> /etc/kafka/server.properties.tmp
+      done < "$F"
+      echo "Appended ${F##*/}"
+    done
+    set -x
+
+    mv /etc/kafka/server.properties.tmp /etc/kafka/server.properties
     ln -sf /etc/kafka/server.properties /etc/kafka/server.properties.$POD_NAME
 
   server.properties: |-
