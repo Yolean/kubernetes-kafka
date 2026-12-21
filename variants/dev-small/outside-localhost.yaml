@@ -1,0 +1,15 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+spec:
+  template:
+    spec:
+      initContainers:
+      - name: init-config
+        env:
+        - name: OUTSIDE_HOST
+          value: localhost
+          valueFrom: null
+        - name: OUTSIDE_PORT
+          value: "9094"

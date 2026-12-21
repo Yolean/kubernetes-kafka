@@ -1,0 +1,43 @@
+name: images
+
+on:
+  push:
+    branches:
+    - main
+    # TEMPORARY: publish from the KRaft branch before it's merged. Remove before merging.
+    - kafka-kraft
+    paths:
+    - kafka-images.sh
+    - kafka/50kafka.yml
+    - .github/workflows/images.yaml
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  packages: write
+
+# Runs that overlap would race on the floating tags
+concurrency:
+  group: images
+  cancel-in-progress: false
+
+jobs:
+  kafka:
+    # Other copies of the repo, such as YoleanAgents/kubernetes-kafka, can't push to ghcr.io/yolean
+    if: github.repository == 'Yolean/kubernetes-kafka'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install crane
+      env:
+        CRANE_VERSION: 0.21.5
+        CRANE_SHA256: 9f823ae5ee25803161110f957b5fd4538f714d40cdf25dacb4914fefafd246bf
+      run: |
+        curl -sSLf -o /tmp/crane.tar.gz https://github.com/google/go-containerregistry/releases/download/v${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz
+        echo "$CRANE_SHA256  /tmp/crane.tar.gz" | sha256sum -c -
+        mkdir -p $HOME/.local/bin && tar -xzf /tmp/crane.tar.gz -C $HOME/.local/bin crane
+        echo "$HOME/.local/bin" >> $GITHUB_PATH
+    - name: Log in to ghcr.io
+      run: echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login ghcr.io -u "${{ github.actor }}" --password-stdin
+    - name: Build and push ghcr.io/yolean/kafka:[version]-[entrypoint]
+      run: ./kafka-images.sh ghcr.io/yolean

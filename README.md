@@ -13,8 +13,6 @@ To quote [@arthurk](https://github.com/Yolean/kubernetes-kafka/issues/82#issueco
 
 We suggest you `apply -f` manifests in the following order:
  * [namespace](./00-namespace.yml)
- * [./rbac-namespace-default](./rbac-namespace-default/)
- * [./zookeeper](./zookeeper/)
  * [./kafka](./kafka/)
 
 That'll give you client "bootstrap" `bootstrap.kafka.svc.cluster.local:9092`.
@@ -46,9 +44,7 @@ Start your variant as a new folder in your choice of version control, with a bas
 
 ```
 bases:
-- github.com/Yolean/kubernetes-kafka/rbac-namespace-default/?ref=60d01b5
 - github.com/Yolean/kubernetes-kafka/kafka/?ref=60d01b5
-- github.com/Yolean/kubernetes-kafka/zookeeper/?ref=60d01b5
 ```
 
 Then pick and chose from patches our [example variants](https://github.com/Yolean/kubernetes-kafka/tree/master/variants) to tailor your Kafka setup.
@@ -57,6 +53,7 @@ Then pick and chose from patches our [example variants](https://github.com/Yolea
 
 | tag    | k8s ≥ | highlights  |
 | ------ | ----- | ----------- |
+| next   | 1.32+ | Breaking: Kafka 4.4+ in KRaft mode, no ZooKeeper, nonroot images from [kafka-images.sh](./kafka-images.sh). `broker.rack` needs 1.35+ |
 | v7.0.0 | 1.15+ | [Breaking](https://github.com/Yolean/kubernetes-kafka/pull/311#issuecomment-657181714) with [nonroot](./nonroot/) and [native](./native/) bases |
 | v6.0.x | 1.13+ | Kafka [2.4.0](https://github.com/Yolean/kubernetes-kafka/pull/297) + [standard storage class](https://github.com/Yolean/kubernetes-kafka/pull/294) |
 | v6.0.0 | 1.11+ | Kafka 2.2.0 + `apply -k` (kubectl 1.14+) + [#270](https://github.com/Yolean/kubernetes-kafka/pull/270) |
@@ -72,10 +69,8 @@ Then pick and chose from patches our [example variants](https://github.com/Yolea
 ## Monitoring
 
 Have a look at:
- * [./prometheus](./prometheus/)
  * [./linkedin-burrow](./linkedin-burrow/)
  * [./consumers-prometheus](./consumers-prometheus/)
- * [or plain JMX](https://github.com/Yolean/kubernetes-kafka/pull/96)
  * what's happening in the [monitoring](https://github.com/Yolean/kubernetes-kafka/labels/monitoring) label.
  * Note that this repo is intentionally light on [automation](https://github.com/Yolean/kubernetes-kafka/labels/automation). We think every SRE team must build the operational knowledge first. But there is an example of a [Cruise Control](./cruise-control/) setup.
 

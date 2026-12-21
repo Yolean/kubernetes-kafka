@@ -1,0 +1,5 @@
+# Mutual TLS on INTERNAL and CONTROLLER, and SASL_SSL with ../client-sasl. See README.md.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+- path: kafka-tls.yaml
