@@ -3,6 +3,9 @@ kind: StatefulSet
 metadata:
   name: kafka
 spec:
+  # On a running cluster, only a pod that you delete gets the init container
+  updateStrategy:
+    type: OnDelete
   template:
     spec:
       initContainers:

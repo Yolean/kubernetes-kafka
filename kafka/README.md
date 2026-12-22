@@ -55,4 +55,16 @@ Every base and variant has a `-format` sibling with the component: [../kafka-for
 
 `storage-format` reads `server.properties` only, not `--override` args: `log.dirs`, `node.id` and `process.roles` must be in the file.
 
-A cluster may keep running its `-format` sibling, at the cost of an init container at every start. Then an empty volume is formatted without a question: a broker whose disk was lost rejoins the static quorum as a voter with an empty metadata log, and a volume mounted empty by mistake on a one-broker cluster becomes a new, empty cluster with the same id. With the plain variant both stop at the missing `meta.properties`. [scale-1-ephemeral](../variants/scale-1-ephemeral/) has an `emptyDir` and includes the component, as it has to format at every start.
+The `-format` siblings have the update strategy `OnDelete`: applied to a running cluster they restart nothing, and only a pod that you delete gets the init container.
+
+### A broker that lost its disk
+
+Only while the other brokers are up and in sync, as the broker rejoins the quorum with an empty metadata log:
+
+1. Apply the `-format` sibling, with the cluster's own `CLUSTER_ID`.
+2. Delete that broker's pod. Wait until `kafka-topics.sh --describe --under-replicated-partitions` lists nothing.
+3. Apply the plain variant. Only that pod restarts, as the others already run its template.
+
+### Staying on the `-format` sibling
+
+Don't: changes then don't roll out, and an empty volume is formatted without a question: a broker whose disk was lost rejoins the static quorum as a voter with an empty metadata log, and a volume mounted empty by mistake on a one-broker cluster becomes a new, empty cluster with the same id. With the plain variant both stop at the missing `meta.properties`. [scale-1-ephemeral](../variants/scale-1-ephemeral/) has an `emptyDir` and includes the component, as it has to format at every start, with `RollingUpdate`.
