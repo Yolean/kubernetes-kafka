@@ -1,0 +1,40 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+spec:
+  template:
+    spec:
+      initContainers:
+      - name: storage-format
+        image: ghcr.io/yolean/kafka:4.4.0-kafka-storage
+        env:
+        # Stored in each broker's meta.properties. Set your own for each cluster, using kafka-storage.sh random-uuid.
+        - name: CLUSTER_ID
+          value: eAY5rc0mTwiN7okQt3CW3Q
+        # The ${env:...} values of server.properties, as on the broker container
+        - name: POD_INDEX
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.labels['apps.kubernetes.io/pod-index']
+        - name: TOPOLOGY_ZONE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.labels['topology.kubernetes.io/zone']
+        - name: OUTSIDE_HOST
+          valueFrom:
+            fieldRef:
+              fieldPath: status.hostIP
+        - name: OUTSIDE_PORT
+          value: "3240$(POD_INDEX)"
+        args:
+        - format
+        - --ignore-formatted
+        - --cluster-id=$(CLUSTER_ID)
+        - --config=/etc/kafka/server.properties
+        volumeMounts:
+        - name: config
+          mountPath: /etc/kafka/server.properties
+          subPath: server.properties
+        - name: data
+          mountPath: /var/lib/kafka/data

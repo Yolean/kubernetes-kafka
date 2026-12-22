@@ -3,118 +3,15 @@ metadata:
   name: broker-config
 apiVersion: v1
 data:
-  init.sh: |-
-    #!/bin/bash
-    set -e
-    set -x
-    cp /etc/kafka-configmap/log4j2.yaml /etc/kafka/
-
-    KAFKA_BROKER_ID=${HOSTNAME##*-}
-    SEDS=("s/#init#node.id=#init#/node.id=$KAFKA_BROKER_ID/")
-
-    if [ -z "$TOPOLOGY_ZONE" ]; then
-      SEDS+=("s/#init#broker.rack=#init#/#init#broker.rack=# no zone label on the pod, which Kubernetes 1.35+ copies from the node/")
-    else
-      SEDS+=("s/#init#broker.rack=#init#/broker.rack=$TOPOLOGY_ZONE/")
-    fi
-
-    [ -z "$ADVERTISE_ADDR" ] && echo "ADVERTISE_ADDR is empty, will advertise detected DNS name"
-    LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093
-    ADVERTISED=PLAINTEXT://${ADVERTISE_ADDR}:9092
-    PROTOCOLS=PLAINTEXT:PLAINTEXT,OUTSIDE:PLAINTEXT
-    INTER_BROKER=PLAINTEXT
-    PROPS=()
-    if [ -n "$OUTSIDE_HOST" ]; then
-      # The default matches ../outside-services
-      OUTSIDE_PORT=${OUTSIDE_PORT:-$((32400 + KAFKA_BROKER_ID))}
-      LISTENERS=$LISTENERS,OUTSIDE://:9094
-      ADVERTISED=$ADVERTISED,OUTSIDE://${OUTSIDE_HOST}:${OUTSIDE_PORT}
-    fi
-
-    # See ../tls
-    TLS_DIR=/etc/kafka-tls
-    if [ -d $TLS_DIR ]; then
-      [ -f $TLS_DIR/tls-combined.pem ] && [ -f $TLS_DIR/ca.crt ] || { echo "$TLS_DIR needs tls-combined.pem and ca.crt" >&2; exit 1; }
-      LISTENERS=$LISTENERS,INTERNAL://:9091
-      ADVERTISED=$ADVERTISED,INTERNAL://${ADVERTISE_ADDR:-$(hostname -f)}:9091
-      PROTOCOLS=$PROTOCOLS,INTERNAL:SSL,CONTROLLER:SSL
-      INTER_BROKER=INTERNAL
-      for L in internal controller; do
-        PROPS+=(
-          listener.name.$L.ssl.keystore.type=PEM
-          listener.name.$L.ssl.keystore.location=$TLS_DIR/tls-combined.pem
-          listener.name.$L.ssl.truststore.type=PEM
-          listener.name.$L.ssl.truststore.location=$TLS_DIR/ca.crt
-          listener.name.$L.ssl.client.auth=required)
-      done
-      printf '%s\n' security.protocol=SSL ssl.keystore.type=PEM ssl.keystore.location=$TLS_DIR/tls-combined.pem \
-        ssl.truststore.type=PEM ssl.truststore.location=$TLS_DIR/ca.crt > /etc/kafka/internal-client.properties
-    else
-      PROTOCOLS=$PROTOCOLS,CONTROLLER:PLAINTEXT
-    fi
-
-    # See ../client-sasl
-    if [ "$CLIENT_LISTENER" = true ]; then
-      LISTENERS=$LISTENERS,CLIENT://:9095
-      ADVERTISED=$ADVERTISED,CLIENT://${ADVERTISE_ADDR:-$(hostname -f)}:9095
-      PROPS+=(
-        listener.name.client.sasl.enabled.mechanisms=SCRAM-SHA-512
-        "listener.name.client.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required;")
-      if [ -d $TLS_DIR ]; then
-        PROTOCOLS=$PROTOCOLS,CLIENT:SASL_SSL
-        PROPS+=(
-          listener.name.client.ssl.keystore.type=PEM
-          listener.name.client.ssl.keystore.location=$TLS_DIR/tls-combined.pem)
-      else
-        PROTOCOLS=$PROTOCOLS,CLIENT:SASL_PLAINTEXT
-      fi
-    fi
-
-    if [ "$PLAINTEXT_LISTENER" = false ]; then
-      [ "$INTER_BROKER" != PLAINTEXT ] || { echo "PLAINTEXT_LISTENER=false needs ../tls, for replication" >&2; exit 1; }
-      LISTENERS=${LISTENERS#PLAINTEXT://:9092,}
-      ADVERTISED=${ADVERTISED#PLAINTEXT://*:9092,}
-    fi
-
-    SEDS+=(
-      "s|#init#listeners=#init#|listeners=$LISTENERS|"
-      "s|#init#advertised.listeners=#init#|advertised.listeners=$ADVERTISED|"
-      "s|#init#listener.security.protocol.map=#init#|listener.security.protocol.map=$PROTOCOLS|"
-      "s|#init#inter.broker.listener.name=#init#|inter.broker.listener.name=$INTER_BROKER|")
-
-    { printf '%s\n' "${SEDS[@]}" | sed -f - /etc/kafka-configmap/server.properties; echo; [ ${#PROPS[@]} -eq 0 ] || printf '%s\n' "${PROPS[@]}"; } > /etc/kafka/server.properties.tmp
-
-    # See README.md, Overrides
-    { set +x; } 2>/dev/null
-    MANAGED=" node.id listeners advertised.listeners listener.security.protocol.map inter.broker.listener.name "
-    for F in /etc/kafka-overrides/*.properties; do
-      [ -f "$F" ] || continue
-      N=0
-      while IFS= read -r LINE || [ -n "$LINE" ]; do
-        N=$((N + 1))
-        LINE=${LINE%$'\r'}
-        LINE=${LINE#"${LINE%%[![:space:]]*}"}
-        case "$LINE" in ''|'#'*|'!'*) continue ;; esac
-        fail() { echo "${F##*/} line $N: $1" >&2; exit 1; }
-        case "$LINE" in *=*) ;; *) fail "not key=value" ;; esac
-        case "$LINE" in *\\) fail "ends with a backslash, which would continue the value on the next line" ;; esac
-        KEY=${LINE%%=*}
-        KEY=${KEY%"${KEY##*[![:space:]]}"}
-        [[ "$KEY" =~ ^[a-zA-Z0-9._-]+$ ]] || fail "the key '$KEY' is not a config name"
-        [[ "$MANAGED" != *" $KEY "* ]] || fail "$KEY is set by this script"
-        if awk -F= -v k="$KEY" '{ sub(/[[:space:]]+$/, "", $1) } $1 == k { f = 1 } END { exit !f }' /etc/kafka/server.properties.tmp; then
-          echo "${F##*/}: $KEY replaces an earlier value"
-        fi
-        echo "$LINE" >> /etc/kafka/server.properties.tmp
-      done < "$F"
-      echo "Appended ${F##*/}"
-    done
-    set -x
-
-    mv /etc/kafka/server.properties.tmp /etc/kafka/server.properties
-    ln -sf /etc/kafka/server.properties /etc/kafka/server.properties.$POD_NAME
-
   server.properties: |-
+    # The broker reads this file as it is, with no init step. Values in ${env:NAME} come from the
+    # broker container's env. To change a setting, either replace this file (this key, with a
+    # configMapGenerator of the same name and behavior: merge), or, on the JVM image only, append
+    # --override key=value args to the broker container: the last value of a key wins.
+    # kafka-storage format (../format) reads this file, not the args.
+    config.providers=env
+    config.providers.env.class=org.apache.kafka.common.config.provider.EnvVarConfigProvider
+
     ############################# Log Basics #############################
 
     # A comma seperated list of directories under which to store log files
@@ -139,9 +36,10 @@ data:
     ############################# Server Basics #############################
 
     # The id of the broker. This must be set to a unique integer for each broker.
-    #init#node.id=#init#
+    node.id=${env:POD_INDEX}
 
-    #init#broker.rack=#init#
+    # The zone of the pod's node, empty before Kubernetes 1.35 (README.md)
+    broker.rack=${env:TOPOLOGY_ZONE}
 
     # A consumer that sets client.rack fetches from a replica in its own zone, where it has one
     replica.selector.class=org.apache.kafka.common.replica.RackAwareReplicaSelector
@@ -155,18 +53,19 @@ data:
     #   EXAMPLE:
     #     listeners = PLAINTEXT://your.host.name:9092
     #listeners=PLAINTEXT://:9092
-    #init#listeners=#init#
+    listeners=PLAINTEXT://:9092,CONTROLLER://:9093,OUTSIDE://:9094
 
     # Hostname and port the broker will advertise to producers and consumers. If not set, 
     # it uses the value for "listeners" if configured.  Otherwise, it will use the value
     # returned from java.net.InetAddress.getCanonicalHostName().
     #advertised.listeners=PLAINTEXT://your.host.name:9092
-    #init#advertised.listeners=#init#
+    # No host: the pod's FQDN. OUTSIDE: the node's address, and the port of ../outside-services
+    advertised.listeners=PLAINTEXT://:9092,OUTSIDE://${env:OUTSIDE_HOST}:${env:OUTSIDE_PORT}
 
     # Maps listener names to security protocols, the default is for them to be the same. See the config documentation for more details
     #listener.security.protocol.map=PLAINTEXT:PLAINTEXT,SSL:SSL,SASL_PLAINTEXT:SASL_PLAINTEXT,SASL_SSL:SASL_SSL
-    #init#listener.security.protocol.map=#init#
-    #init#inter.broker.listener.name=#init#
+    listener.security.protocol.map=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,OUTSIDE:PLAINTEXT
+    inter.broker.listener.name=PLAINTEXT
 
     # The number of threads that the server uses for receiving requests from the network and sending responses to the network
     #num.network.threads=3

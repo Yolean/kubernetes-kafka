@@ -1,4 +1,7 @@
-bases:
+# An emptyDir for data, formatted at every start: no plain sibling without ../../format
+resources:
 - ../scale-1
 patchesStrategicMerge:
 - kafka.yaml
+components:
+- ../../format

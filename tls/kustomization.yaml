@@ -1,5 +1,95 @@
-# Mutual TLS on INTERNAL and CONTROLLER, and SASL_SSL with ../client-sasl. See README.md.
+# Mutual TLS on INTERNAL and CONTROLLER. ../client-sasl adds SASL_SSL on CLIENT. See README.md.
+# The listeners' settings are --override args, which the native broker doesn't take.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 patches:
 - path: kafka-tls.yaml
+- path: internal-client.yaml
+- target:
+    kind: StatefulSet
+    name: kafka
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: "listeners=PLAINTEXT://:9092,CONTROLLER://:9093,OUTSIDE://:9094,INTERNAL://:9091"
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: "advertised.listeners=PLAINTEXT://:9092,OUTSIDE://${env:OUTSIDE_HOST}:${env:OUTSIDE_PORT},INTERNAL://:9091"
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: "listener.security.protocol.map=PLAINTEXT:PLAINTEXT,CONTROLLER:SSL,OUTSIDE:PLAINTEXT,INTERNAL:SSL"
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: inter.broker.listener.name=INTERNAL
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: listener.name.internal.ssl.keystore.type=PEM
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: listener.name.internal.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: listener.name.internal.ssl.truststore.type=PEM
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: listener.name.internal.ssl.truststore.location=/etc/kafka-tls/ca.crt
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: listener.name.internal.ssl.client.auth=required
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: listener.name.controller.ssl.keystore.type=PEM
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: listener.name.controller.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: listener.name.controller.ssl.truststore.type=PEM
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: listener.name.controller.ssl.truststore.location=/etc/kafka-tls/ca.crt
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: listener.name.controller.ssl.client.auth=required

@@ -1,10 +1,17 @@
 # With kubectl -n kafka port-forward kafka-0 9094
-bases:
+# The settings are --override args, which the native broker doesn't take (../../kafka/README.md).
+resources:
 - ../scale-1
 patchesStrategicMerge:
 - outside-localhost.yaml
-configMapGenerator:
-- name: broker-config-overrides
-  behavior: merge
-  files:
-  - 20-dev-small.properties
+patches:
+- target:
+    kind: StatefulSet
+    name: kafka
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: num.partitions=1

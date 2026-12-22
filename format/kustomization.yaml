@@ -1,0 +1,5 @@
+# Formats an empty data volume before the broker starts. See ../kafka/README.md, Formatting.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+- path: storage-format.yaml

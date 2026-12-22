@@ -1,0 +1,5 @@
+# ../native, and the storage format of ../format. See ../kafka/README.md, Formatting.
+resources:
+- ../native
+components:
+- ../format

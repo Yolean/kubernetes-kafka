@@ -1,8 +1,58 @@
-# The CLIENT listener on 9095, SASL SCRAM-SHA-512. See README.md.
+# The CLIENT listener on 9095, SASL SCRAM-SHA-512 over TLS. It includes ../tls: list only this one.
+# The listeners' settings are --override args after tls's, which the native broker doesn't take.
+# See README.md.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
+components:
+- ../tls
 patches:
 - path: kafka-client.yaml
+- target:
+    kind: StatefulSet
+    name: kafka
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: "listeners=PLAINTEXT://:9092,CONTROLLER://:9093,OUTSIDE://:9094,INTERNAL://:9091,CLIENT://:9095"
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: "advertised.listeners=PLAINTEXT://:9092,OUTSIDE://${env:OUTSIDE_HOST}:${env:OUTSIDE_PORT},INTERNAL://:9091,CLIENT://:9095"
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: "listener.security.protocol.map=PLAINTEXT:PLAINTEXT,CONTROLLER:SSL,OUTSIDE:PLAINTEXT,INTERNAL:SSL,CLIENT:SASL_SSL"
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: listener.name.client.sasl.enabled.mechanisms=SCRAM-SHA-512
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: "listener.name.client.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required;"
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: listener.name.client.ssl.keystore.type=PEM
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: listener.name.client.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem
 - target:
     kind: Service
     name: bootstrap

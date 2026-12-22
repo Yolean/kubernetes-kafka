@@ -6,11 +6,11 @@ A [kustomize component](https://kubectl.docs.kubernetes.io/guides/config_managem
 - `CLIENT` on 9095, with [../client-sasl](../client-sasl/), is `SASL_SSL`.
 - `PLAINTEXT` on 9092 and `OUTSIDE` on 9094 stay as they are, see [Without unauthenticated listeners](#without-unauthenticated-listeners).
 
-The component mounts the Secret at `/etc/kafka-tls`, where `init.sh` in [../kafka/10broker-config.yml](../kafka/10broker-config.yml) finds it and writes the listeners' settings to `server.properties`. It works the same with [../native](../native/).
+The component mounts the Secret at `/etc/kafka-tls` and appends the listeners' settings to the broker's args as `--override`s ([../kafka/README.md](../kafka/README.md#changing-settings)), so it works with the JVM image only, not with [../native](../native/).
 
 ## Use
 
-List it under `components`, in the kustomization that lists the base under `resources`, together with a `Certificate`:
+List it under `components`, in the kustomization that lists the base under `resources`, together with a `Certificate`. [../client-sasl](../client-sasl/) includes this component: list one of them, as listing both can put this one's listeners last.
 
 ```yaml
 namespace: kafka
@@ -19,7 +19,6 @@ resources:
 - certificates.yaml
 components:
 - github.com/Yolean/kubernetes-kafka/tls/?ref=REF
-- github.com/Yolean/kubernetes-kafka/client-sasl/?ref=REF
 ```
 
 ## The certificate
@@ -101,22 +100,20 @@ What the brokers need of it:
 - `ca.crt`, the CA that brokers and controllers require of each other, and that clients trust.
 - One certificate for all pods, as they mount the same Secret, with both `server auth` and `client auth`: brokers present it as clients to each other and to the controllers.
 - Its subject, here `CN=kafka-broker`, is the brokers' principal, for `super.users` with an authorizer, see [../client-sasl](../client-sasl/).
-- `dnsNames` with every name in `controller.quorum.voters`, `kafka-N.kafka` in this base and its variants, and each pod's FQDN under the `kafka` Service in the namespace, at which `INTERNAL` and `CLIENT` are advertised, or `ADVERTISE_ADDR` when set.
+- `dnsNames` with every name in `controller.quorum.voters`, `kafka-N.kafka` in this base and its variants, and each pod's FQDN under the `kafka` Service in the namespace, at which `INTERNAL` and `CLIENT` are advertised.
 
 ## Admin tools
 
-Over `INTERNAL`, inside a broker container, with the client config that `init.sh` writes:
+Over `INTERNAL`, inside a broker container, with `internal-client.properties`, which this component adds to the ConfigMap `broker-config`:
 
 ```
 kubectl -n kafka exec kafka-0 -c broker -- bash -c '/opt/kafka/bin/kafka-topics.sh \
   --bootstrap-server $(hostname -f):9091 --command-config /etc/kafka/internal-client.properties --list'
 ```
 
-With [../native](../native/) the broker container has no tools: use `-c tls-reload`.
-
 ## Renewal
 
-Kafka reads a key store when it starts, not when the file changes. The `tls-reload` container checks `tls-combined.pem` every `RELOAD_INTERVAL_SECONDS`, and when it has changed, and once when it starts, asks its broker over `INTERNAL` to reload the key stores of its listeners: an AlterConfigs of each `listener.name.*.ssl.keystore.location` to the path it already has. New connections then get the renewed certificate on `INTERNAL`, `CONTROLLER` and `CLIENT`. Established ones keep theirs.
+Kafka reads a key store when it starts, not when the file changes. The `tls-reload` container checks `tls-combined.pem` every `RELOAD_INTERVAL_SECONDS`, and when it has changed, and once when it starts, asks its broker over `INTERNAL` to reload the key stores of its listeners: an AlterConfigs of each `listener.name.*.ssl.keystore.location` in its env `CONFIGS` to the path it already has. [../client-sasl](../client-sasl/) adds `CLIENT`'s. New connections then get the renewed certificate on `INTERNAL`, `CONTROLLER` and `CLIENT`. Established ones keep theirs.
 
 A renewed certificate must have the same subject and names, as Kafka refuses others; a change of names takes a restart. The reload leaves the key store locations as dynamic broker configs, so keep the mount path.
 
@@ -124,15 +121,11 @@ A renewed certificate must have the same subject and names, as Kafka refuses oth
 
 ## Only TLS 1.3
 
-Kafka allows TLS 1.2 and 1.3. A line in the [overrides](../kafka/README.md#overrides) limits every listener to 1.3:
-
-```
-ssl.enabled.protocols=TLSv1.3
-```
+Kafka allows TLS 1.2 and 1.3. `ssl.enabled.protocols=TLSv1.3`, as an `--override` or in your own `server.properties` ([../kafka/README.md](../kafka/README.md#changing-settings)), limits every listener to 1.3.
 
 ## Without unauthenticated listeners
 
-`PLAINTEXT_LISTENER=false` on `init-config` removes `PLAINTEXT` on 9092, and removing `OUTSIDE_HOST` removes `OUTSIDE` on 9094. Clients then use `CLIENT` from [../client-sasl](../client-sasl/):
+Your own `--override`s of the three listener settings, after the component's, remove `PLAINTEXT` on 9092 and `OUTSIDE` on 9094. Clients then use `CLIENT` from [../client-sasl](../client-sasl/):
 
 ```yaml
 patches:
@@ -140,20 +133,24 @@ patches:
     kind: StatefulSet
     name: kafka
   patch: |-
-    apiVersion: apps/v1
-    kind: StatefulSet
-    metadata:
-      name: kafka
-    spec:
-      template:
-        spec:
-          initContainers:
-          - name: init-config
-            env:
-            - name: PLAINTEXT_LISTENER
-              value: "false"
-            - name: OUTSIDE_HOST
-              $patch: delete
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: listeners=CONTROLLER://:9093,INTERNAL://:9091,CLIENT://:9095
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: advertised.listeners=INTERNAL://:9091,CLIENT://:9095
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: listener.security.protocol.map=CONTROLLER:SSL,INTERNAL:SSL,CLIENT:SASL_SSL
 ```
 
 The readiness probe is on `INTERNAL` with this component. The `bootstrap` and `kafka` Services keep port 9092, with no listener behind it.

@@ -5,8 +5,8 @@ metadata:
 spec:
   template:
     spec:
-      initContainers:
-      - name: init-config
+      containers:
+      - name: broker
         env:
         - name: OUTSIDE_HOST
           value: localhost
