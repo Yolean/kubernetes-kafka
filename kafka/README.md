@@ -2,7 +2,7 @@
 
 The broker runs the image's entrypoint, a plain `java` command (see [../kafka-images.sh](../kafka-images.sh)), on the `server.properties` of the ConfigMap `broker-config` as it is: no init container and no script prepares it. The values that differ per pod come from the broker container's env through Kafka's env config provider, `${env:NAME}`: `node.id` from the `apps.kubernetes.io/pod-index` label, `broker.rack` from the zone label, and `OUTSIDE`'s address and port.
 
-The ConfigMap isn't part of the `StatefulSet`'s [rollout](https://kubernetes.io/docs/reference/generated/kubectl/kubectl-commands#rollout), and the broker reads it only when it starts: after a change, restart the brokers, or use a `configMapGenerator`, whose hash suffix rolls them.
+The ConfigMap isn't part of the `StatefulSet`'s [rollout](https://kubernetes.io/docs/reference/generated/kubectl/kubectl-commands#rollout), and the broker reads it only when it starts: after a change, restart the brokers with `kubectl rollout restart statefulset/kafka`. That goes for a `configMapGenerator` with `behavior: merge` too, as the name stays `broker-config`, without a hash suffix. In return `kubectl diff` shows the changed lines, not a new ConfigMap.
 
 ## Rack awareness
 
