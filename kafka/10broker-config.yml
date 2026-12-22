@@ -133,7 +133,8 @@ data:
     ############################# KRaft #############################
 
     # Every pod is both broker and controller, with a static quorum that names every pod.
-    # A variant that changes replicas overrides the voters.
+    # A variant that changes replicas sets its own voters: here, not as an arg, for more than 3 pods,
+    # as ../format reads only this file and refuses a node.id that isn't a voter.
     process.roles=broker,controller
     controller.listener.names=CONTROLLER
     controller.quorum.voters=0@kafka-0.kafka:9093,1@kafka-1.kafka:9093,2@kafka-2.kafka:9093

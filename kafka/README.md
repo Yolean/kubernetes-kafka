@@ -53,7 +53,7 @@ Every base and variant has a `-format` sibling with the component: [../kafka-for
 2. Apply the `-format` sibling, and wait for the quorum.
 3. Apply the plain variant. Removing the init container changes the pod template, so the brokers restart once, one at a time.
 
-`storage-format` reads `server.properties` only, not `--override` args: `log.dirs`, `node.id` and `process.roles` must be in the file.
+`storage-format` reads `server.properties` only, not `--override` args: `log.dirs`, `node.id` and `process.roles` must be in the file. So must `controller.quorum.voters` with more than three brokers, as format refuses a `node.id` that isn't among the voters.
 
 The `-format` siblings have the update strategy `OnDelete`: applied to a running cluster they restart nothing, and only a pod that you delete gets the init container.
 
