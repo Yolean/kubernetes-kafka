@@ -7,7 +7,7 @@ data:
     # The broker reads this file as it is, with no init step. Values in ${env:NAME} come from the
     # broker container's env. To change a setting, either replace this file (this key, with a
     # configMapGenerator of the same name and behavior: merge), or, on the JVM image only, append
-    # --override key=value args to the broker container: the last value of a key wins.
+    # --override=key=value args to the broker container: the last value of a key wins.
     # kafka-storage format (../format) reads this file, not the args.
     config.providers=env
     config.providers.env.class=org.apache.kafka.common.config.provider.EnvVarConfigProvider

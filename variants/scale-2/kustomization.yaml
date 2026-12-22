@@ -11,31 +11,16 @@ patches:
   patch: |-
     - op: add
       path: /spec/template/spec/containers/0/args/-
-      value: --override
+      value: --override=controller.quorum.voters=0@kafka-0.kafka:9093,1@kafka-1.kafka:9093
     - op: add
       path: /spec/template/spec/containers/0/args/-
-      value: controller.quorum.voters=0@kafka-0.kafka:9093,1@kafka-1.kafka:9093
+      value: --override=default.replication.factor=2
     - op: add
       path: /spec/template/spec/containers/0/args/-
-      value: --override
+      value: --override=min.insync.replicas=2
     - op: add
       path: /spec/template/spec/containers/0/args/-
-      value: default.replication.factor=2
+      value: --override=offsets.topic.replication.factor=2
     - op: add
       path: /spec/template/spec/containers/0/args/-
-      value: --override
-    - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: min.insync.replicas=2
-    - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: --override
-    - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: offsets.topic.replication.factor=2
-    - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: --override
-    - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: offsets.topic.num.partitions=2
+      value: --override=offsets.topic.num.partitions=2

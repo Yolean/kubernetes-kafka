@@ -135,22 +135,13 @@ patches:
   patch: |-
     - op: add
       path: /spec/template/spec/containers/0/args/-
-      value: --override
+      value: --override=listeners=CONTROLLER://:9093,INTERNAL://:9091,CLIENT://:9095
     - op: add
       path: /spec/template/spec/containers/0/args/-
-      value: listeners=CONTROLLER://:9093,INTERNAL://:9091,CLIENT://:9095
+      value: --override=advertised.listeners=INTERNAL://:9091,CLIENT://:9095
     - op: add
       path: /spec/template/spec/containers/0/args/-
-      value: --override
-    - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: advertised.listeners=INTERNAL://:9091,CLIENT://:9095
-    - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: --override
-    - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: listener.security.protocol.map=CONTROLLER:SSL,INTERNAL:SSL,CLIENT:SASL_SSL
+      value: --override=listener.security.protocol.map=CONTROLLER:SSL,INTERNAL:SSL,CLIENT:SASL_SSL
 ```
 
 The readiness probe is on `INTERNAL` with this component. The `bootstrap` and `kafka` Services keep port 9092, with no listener behind it.

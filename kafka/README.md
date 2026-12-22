@@ -13,9 +13,9 @@ The ConfigMap isn't part of the `StatefulSet`'s [rollout](https://kubernetes.io/
 Two ways, as the comment at the top of `server.properties` says:
 
 - **Replace the file:** the `server.properties` key of `broker-config`, with a complete file of your own. Works with both images.
-- **`--override key=value` args** appended to the broker container, which win over the file. The last value of a key wins, so a later patch's replaces an earlier one's. The JVM image only: the native broker refuses `--override`.
+- **`--override=key=value` args** appended to the broker container, which win over the file. The last value of a key wins, so a later patch's replaces an earlier one's. The JVM image only: the native broker refuses `--override`.
 
-For example `num.partitions=6`, appended with a JSON patch, which needs no index into the list:
+For example `num.partitions=6`, appended with a JSON patch:
 
 ```yaml
 resources:
@@ -25,17 +25,19 @@ patches:
     kind: StatefulSet
     name: kafka
   patch: |-
+    - op: test
+      path: /spec/template/spec/containers/0/name
+      value: broker
     - op: add
       path: /spec/template/spec/containers/0/args/-
-      value: --override
-    - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: num.partitions=6
+      value: --override=num.partitions=6
 ```
 
 The variants [scale-1](../variants/scale-1/), [scale-2](../variants/scale-2/) and [dev-small](../variants/dev-small/), and the components [../tls](../tls/) and [../client-sasl](../client-sasl/), append theirs the same way, so they work with the JVM image only. [../native](../native/) takes the base, or a file of your own. A kustomization's own `patches` apply after its `components`, so yours come last.
 
-An arg can use `${env:NAME}` too, with `NAME` in the broker container's env. A new `NAME` must come after `POD_INDEX` in the env list if its value refers to `$(POD_INDEX)`, and [../format](../format/) needs every `NAME` that `server.properties` refers to.
+The `test` stops the build if container 0 isn't the broker. A strategic merge patch moves the containers it names to the front, so one that adds a container must list `- name: broker` first.
+
+An arg can use `${env:NAME}` too, with `NAME` in the broker container's env. A `NAME` whose value refers to `$(POD_INDEX)` must come after it in the env list: a strategic merge patch that sets one lists `- name: POD_INDEX` first. And [../format](../format/) needs every `NAME` that `server.properties` refers to.
 
 The ConfigMap and the args are no place for a secret, nor is the broker container's env, which `${env:...}` reads by any name.
 
