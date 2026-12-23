@@ -1,0 +1,66 @@
+# The brokers trust every certificate from this CA as a broker: it signs nothing else
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: kafka-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: kafka-ca
+spec:
+  isCA: true
+  commonName: kafka-ca
+  secretName: kafka-ca
+  duration: 87600h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    # Brokers read ca.crt only when they start, and clients have a copy
+    rotationPolicy: Never
+  issuerRef:
+    name: kafka-selfsigned
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: kafka-ca
+spec:
+  ca:
+    secretName: kafka-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: kafka-broker
+spec:
+  secretName: kafka-broker-tls
+  # The brokers' principal, in super.users of server.properties
+  commonName: kafka-broker
+  # Kafka refuses to reload a renewed certificate with other names
+  dnsNames:
+  # The names in controller.quorum.voters
+  - kafka-0.kafka
+  - kafka-1.kafka
+  - kafka-2.kafka
+  # The pods' FQDNs, which INTERNAL and CLIENT are advertised at. Namespace kafka.
+  - "*.kafka.kafka.svc.cluster.local"
+  # bootstrap, or a Service of your own, by its FQDN
+  - "*.kafka.svc.cluster.local"
+  usages:
+  - digital signature
+  - server auth
+  - client auth
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    encoding: PKCS8
+    rotationPolicy: Always
+  additionalOutputFormats:
+  - type: CombinedPEM
+  issuerRef:
+    name: kafka-ca
+    kind: Issuer

@@ -33,7 +33,7 @@ patches:
       value: --override=num.partitions=6
 ```
 
-The variants [scale-1](../variants/scale-1/), [scale-2](../variants/scale-2/) and [dev-small](../variants/dev-small/), and the components [../tls](../tls/) and [../client-sasl](../client-sasl/), append theirs the same way, so they work with the JVM image only. [../native](../native/) takes the base, or a file of your own. A kustomization's own `patches` apply after its `components`, so yours come last.
+The variants [scale-1](../variants/scale-1/), [scale-2](../variants/scale-2/) and [dev-small](../variants/dev-small/), append theirs the same way, so they work with the JVM image only. [../native](../native/) takes the base, or a file of your own. A kustomization's own `patches` apply after its `components`, so yours come last.
 
 The `test` stops the build if container 0 isn't the broker. A strategic merge patch moves the containers it names to the front, so one that adds a container must list `- name: broker` first.
 

@@ -1,0 +1,16 @@
+# Every listener authenticates and encrypts, and every client needs ACLs. See README.md.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+- certificates.yaml
+- networkpolicy.yaml
+configMapGenerator:
+- name: broker-config
+  behavior: merge
+  files:
+  - server.properties
+  - log4j2.yaml
+  - internal-client.properties
+patches:
+- path: kafka-authenticated.yaml
+- path: services.yaml

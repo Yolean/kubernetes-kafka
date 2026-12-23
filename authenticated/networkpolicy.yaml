@@ -1,0 +1,21 @@
+# Clients reach CLIENT. Only brokers reach INTERNAL and CONTROLLER, which also require their certificate.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka
+spec:
+  podSelector:
+    matchLabels:
+      app: kafka
+  policyTypes:
+  - Ingress
+  ingress:
+  - ports:
+    - port: 9095
+  - from:
+    - podSelector:
+        matchLabels:
+          app: kafka
+    ports:
+    - port: 9091
+    - port: 9093
