@@ -1,0 +1,18 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+spec:
+  replicas: 1
+  template:
+    spec:
+      containers:
+      - name: broker
+        image: ghcr.io/yolean/kafka:4.4.0-kafka-server-start-native@sha256:65cb6a6bd4c84836a041fbd0628757ddba87dc273f2cb09d6796fba2513d736d
+        env:
+        # The native broker doesn't read it
+        - name: JDK_JAVA_OPTIONS
+          $patch: delete
+        # In server.properties, for a patch to add to, in the place of an --override
+        - name: SUPER_USERS
+          value: User:CN=kafka-broker

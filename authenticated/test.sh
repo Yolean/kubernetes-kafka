@@ -12,8 +12,8 @@ OUT=$(mktemp); trap 'rm -f "$OUT"' EXIT
 k() { kubectl --context="$CONTEXT" -n kafka "$@"; }
 check() { if [ "$2" = 0 ]; then echo "ok    $1"; else echo "FAIL  $1"; echo "$1" >> "$OUT"; fi; }
 ADMIN='--command-config /etc/kafka/internal-client.properties'
-# admin <script> <args>: a tool in broker 0 over INTERNAL
-admin() { local tool=$1; shift; k exec kafka-0 -c broker -- bash -c "/opt/kafka/bin/$tool --bootstrap-server \$(hostname -f):9091 $ADMIN $*" 2>&1; }
+# admin <script> <args>: a tool in pod 0 over INTERNAL. In tls-reload, as the native broker's image has none
+admin() { local tool=$1; shift; k exec kafka-0 -c tls-reload -- bash -c "/opt/kafka/bin/$tool --bootstrap-server \$(hostname -f):9091 $ADMIN $*" 2>&1; }
 in_sync() { local out; for _ in $(seq 60); do out=$(admin kafka-topics.sh --describe --under-replicated-partitions) && [ -z "$(grep Topic: <<< "$out")" ] && return 0; sleep 3; done; return 1; }
 
 kubectl --context="$CONTEXT" create namespace kafka --dry-run=client -o yaml | kubectl --context="$CONTEXT" apply -f - > /dev/null
@@ -23,11 +23,11 @@ for _ in $(seq 60); do [ "$(k get pods -l app=kafka -o name | wc -l)" != "$n" ] 
 k wait --for=condition=Ready pod -l app=kafka --timeout=300s > /dev/null; check "$n brokers start from the -format sibling" $?
 k apply -k "$PLAIN" > /dev/null; k rollout status statefulset/kafka --timeout=300s > /dev/null; check "they restart on the plain variant" $?
 [ -z "$(k get statefulset kafka -o jsonpath='{.spec.template.spec.initContainers}')" ]; check "which has no init container" $?
-voters=$(k exec kafka-0 -c broker -- bash -c "/opt/kafka/bin/kafka-metadata-quorum.sh --bootstrap-controller \$(hostname -f):9093 $ADMIN describe --status" | grep -c '"id"\|CurrentVoters') || true
+voters=$(k exec kafka-0 -c tls-reload -- bash -c "/opt/kafka/bin/kafka-metadata-quorum.sh --bootstrap-controller \$(hostname -f):9093 $ADMIN describe --status" | grep -c '"id"\|CurrentVoters') || true
 [ "$voters" -ge 1 ]; check "the quorum answers over CONTROLLER with the broker certificate" $?
 
 password=$(openssl rand -hex 24)
-printf '%s\n' "$password" | k exec -i kafka-0 -c broker -- bash -c "IFS= read -r P; /opt/kafka/bin/kafka-configs.sh --bootstrap-server \$(hostname -f):9091 $ADMIN --alter --entity-type users --entity-name app --add-config \"SCRAM-SHA-512=[iterations=8192,password=\$P]\"" > /dev/null
+printf '%s\n' "$password" | k exec -i kafka-0 -c tls-reload -- bash -c "IFS= read -r P; /opt/kafka/bin/kafka-configs.sh --bootstrap-server \$(hostname -f):9091 $ADMIN --alter --entity-type users --entity-name app --add-config \"SCRAM-SHA-512=[iterations=8192,password=\$P]\"" > /dev/null
 admin kafka-topics.sh --create --topic allowed --partitions 3 > /dev/null; admin kafka-topics.sh --create --topic other --partitions 1 > /dev/null
 rf=$(admin kafka-topics.sh --describe --topic allowed | grep -o 'ReplicationFactor: [0-9]*' | head -1); [ "$rf" = "ReplicationFactor: $n" ]; check "a topic gets a replica on every broker" $?
 admin kafka-acls.sh --add --allow-principal User:app --producer --consumer --group app --topic allowed > /dev/null
@@ -35,7 +35,7 @@ admin kafka-acls.sh --add --allow-principal User:app --producer --consumer --gro
 # A client: a pod in another namespace, with the CA and its password only
 kubectl --context="$CONTEXT" create namespace kafka-client --dry-run=client -o yaml | kubectl --context="$CONTEXT" apply -f - > /dev/null
 c() { kubectl --context="$CONTEXT" -n kafka-client "$@"; }
-image=$(k get statefulset kafka -o jsonpath='{.spec.template.spec.containers[?(@.name=="broker")].image}')
+image=$(k get statefulset kafka -o jsonpath='{.spec.template.spec.containers[?(@.name=="tls-reload")].image}')
 BOOTSTRAP=${BOOTSTRAP:-bootstrap.kafka.svc.cluster.local:9095}
 c create secret generic client --dry-run=client -o yaml --from-literal=ca.crt="$(k get secret kafka-broker-tls -o jsonpath='{.data.ca\.crt}' | base64 -d)" \
   --from-literal=client.properties="security.protocol=SASL_SSL

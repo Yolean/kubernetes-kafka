@@ -12,7 +12,7 @@ A [kustomize component](https://kubectl.docs.kubernetes.io/guides/config_managem
 - A user can do only what an ACL allows. A denied operation is logged by its broker, with the principal and the resource.
 - [server.properties](./server.properties) has every setting, and replaces the one in `../kafka`.
 
-It needs [cert-manager](https://cert-manager.io/) with [additionalOutputFormats](https://cert-manager.io/docs/reference/annotations/#additional-output-formats), the JVM image, and the namespace `kafka`: in another namespace, change the names in [certificates.yaml](./certificates.yaml).
+It needs [cert-manager](https://cert-manager.io/) with [additionalOutputFormats](https://cert-manager.io/docs/reference/annotations/#additional-output-formats), the JVM image except in [scale-1-native](#one-broker-on-the-native-image), and the namespace `kafka`: in another namespace, change the names in [certificates.yaml](./certificates.yaml).
 
 [test.sh](./test.sh) creates the variant on a throwaway cluster, and checks the above.
 
@@ -43,9 +43,16 @@ patches:
 
 For one broker, use [variants/authenticated-scale-1](../variants/authenticated-scale-1/).
 
+## One broker on the native image
+
+[variants/authenticated-scale-1-native](../variants/authenticated-scale-1-native/), for local clusters. Listeners, logins and ACLs are the same. What differs:
+
+- The native broker takes no `--override`, so [scale-1-native](./scale-1-native/) has a `server.properties` of its own. Keep it in step with the one here. `super.users` is the env `SUPER_USERS` of the broker container.
+- Its image has no Kafka tools. Run them in the container `tls-reload`.
+
 ## Admin tools
 
-Over `INTERNAL`, inside a broker container:
+Over `INTERNAL`, inside a broker container, or `-c tls-reload` when the broker is native:
 
 ```
 kubectl -n kafka exec kafka-0 -c broker -- bash -c '/opt/kafka/bin/kafka-topics.sh \
