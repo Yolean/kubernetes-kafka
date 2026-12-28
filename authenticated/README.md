@@ -49,6 +49,7 @@ For one broker, use [variants/authenticated-scale-1](../variants/authenticated-s
 
 - The native broker takes no `--override`, so [scale-1-native](./scale-1-native/) has a `server.properties` of its own. Keep it in step with the one here. `super.users` is the env `SUPER_USERS` of the broker container.
 - Its image has no Kafka tools. Run them in the container `tls-reload`.
+- It starts in about 2 seconds instead of 6, and holds about 200 MiB instead of 340. Encrypted traffic is slower, about 8 MB/s written instead of 32 with one producer, as the image doesn't use the CPU's AES instructions.
 
 ## Admin tools
 

@@ -16,3 +16,6 @@ spec:
         # In server.properties, for a patch to add to, in the place of an --override
         - name: SUPER_USERS
           value: User:CN=kafka-broker
+        # It listens after 2 seconds, where the default 10 would decide when the pod is Ready
+        readinessProbe:
+          periodSeconds: 1
