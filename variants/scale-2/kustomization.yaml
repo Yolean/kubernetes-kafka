@@ -1,13 +1,26 @@
-bases:
-- ../../nonroot
+# Two brokers
+# The settings are --override args, which the native broker doesn't take (../../kafka/README.md).
+resources:
+- ../../kafka
 patchesStrategicMerge:
 - kafka.yaml
-- zookeeper.yaml
-patchesJson6902:
+patches:
 - target:
-    group: apps
-    version: v1
     kind: StatefulSet
     name: kafka
-    namespace: kafka
-  path: kafka-scale2-overrides.json
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override=controller.quorum.voters=0@kafka-0.kafka:9093,1@kafka-1.kafka:9093
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override=default.replication.factor=2
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override=min.insync.replicas=2
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override=offsets.topic.replication.factor=2
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override=offsets.topic.num.partitions=2

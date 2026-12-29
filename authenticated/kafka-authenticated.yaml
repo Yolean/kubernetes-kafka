@@ -1,0 +1,82 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+spec:
+  template:
+    spec:
+      containers:
+      - name: broker
+        env:
+        - name: OUTSIDE_HOST
+          $patch: delete
+        - name: OUTSIDE_PORT
+          $patch: delete
+        ports:
+        - containerPort: 9092
+          $patch: delete
+        - containerPort: 9094
+          $patch: delete
+        - name: internal
+          containerPort: 9091
+        - name: client
+          containerPort: 9095
+        readinessProbe:
+          tcpSocket:
+            port: 9091
+        volumeMounts:
+        - name: config
+          mountPath: /etc/kafka/internal-client.properties
+          subPath: internal-client.properties
+        - name: tls
+          mountPath: /etc/kafka-tls
+          readOnly: true
+      - name: tls-reload
+        image: ghcr.io/yolean/kafka:4.4.0-kafka-configs@sha256:cb1b130a3f98d9f5c26dba79b2f9ac787bd53af1b1677fb06d7437537a45548d
+        command:
+        - /bin/bash
+        - -ec
+        - |
+          trap 'exit 0' TERM INT
+          LAST=""
+          while true; do
+            SUM=$(sha256sum /etc/kafka-tls/tls-combined.pem | cut -d' ' -f1) || SUM=""
+            if [ -n "$SUM" ] && [ "$SUM" != "$LAST" ]; then
+              if /opt/kafka/bin/kafka-configs.sh --bootstrap-server $(hostname -f):9091 \
+                  --command-config /etc/kafka/internal-client.properties \
+                  --alter --entity-type brokers --entity-name ${HOSTNAME##*-} --add-config "$CONFIGS"; then
+                echo "$(date -Iseconds) Reloaded tls-combined.pem with sha256 $SUM"
+                LAST=$SUM
+              else
+                echo "$(date -Iseconds) Reload failed, next attempt in ${RELOAD_INTERVAL_SECONDS}s" >&2
+              fi
+            fi
+            sleep $RELOAD_INTERVAL_SECONDS &
+            wait $!
+          done
+        env:
+        # Each listener's key store, as in server.properties
+        - name: CONFIGS
+          value: listener.name.internal.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem,listener.name.controller.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem,listener.name.client.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem
+        - name: RELOAD_INTERVAL_SECONDS
+          value: "60"
+        - name: KAFKA_HEAP_OPTS
+          value: -Xmx64m
+        resources:
+          requests:
+            cpu: 5m
+            memory: 150Mi
+          limits:
+            memory: 250Mi
+        volumeMounts:
+        - name: config
+          mountPath: /etc/kafka/internal-client.properties
+          subPath: internal-client.properties
+        - name: tls
+          mountPath: /etc/kafka-tls
+          readOnly: true
+      volumes:
+      # Not subPath, so that the kubelet updates the files when the Secret changes
+      - name: tls
+        secret:
+          secretName: kafka-broker-tls

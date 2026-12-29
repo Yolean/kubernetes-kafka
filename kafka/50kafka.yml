@@ -17,59 +17,43 @@ spec:
         app: kafka
       annotations:
     spec:
-      terminationGracePeriodSeconds: 30
-      initContainers:
-      - name: init-config
-        image: solsson/kafka:initutils@sha256:8988aca5b34feabe8d7d4e368f74b2ede398f692c7e99a38b262a938d475812c
-        env:
-        - name: NODE_NAME
-          valueFrom:
-            fieldRef:
-              fieldPath: spec.nodeName
-        - name: POD_NAME
-          valueFrom:
-            fieldRef:
-              fieldPath: metadata.name
-        - name: POD_NAMESPACE
-          valueFrom:
-            fieldRef:
-              fieldPath: metadata.namespace
-        command: ['/bin/bash', '/etc/kafka-configmap/init.sh']
-        volumeMounts:
-        - name: configmap
-          mountPath: /etc/kafka-configmap
-        - name: config
-          mountPath: /etc/kafka
-        - name: extensions
-          mountPath: /opt/kafka/libs/extensions
+      terminationGracePeriodSeconds: 60
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 65534
       containers:
       - name: broker
-        image: solsson/kafka:2.5.1@sha256:5c52620bd8e1bcd47805eb8ca285843168e1684aa27f1ae11ce330c3e12f6b0c
+        image: ghcr.io/yolean/kafka:4.4.0-kafka-server-start@sha256:1de10dfa7289bebc46595191b18b66aea82029cc6ce73548485b1b27354a65d1
         env:
-        - name: POD_NAME
+        # The image sets no heap size, and the JVM's default of a quarter of the limit is too small
+        - name: JDK_JAVA_OPTIONS
+          value: -XX:MaxRAMPercentage=70
+        # The ${env:...} values of server.properties. ../format repeats them.
+        - name: POD_INDEX
           valueFrom:
             fieldRef:
-              fieldPath: metadata.name
-        - name: POD_NAMESPACE
+              fieldPath: metadata.labels['apps.kubernetes.io/pod-index']
+        # Empty before Kubernetes 1.35, which copies the node's zone label to the pod
+        - name: TOPOLOGY_ZONE
           valueFrom:
             fieldRef:
-              fieldPath: metadata.namespace
-        - name: CLASSPATH
-          value: /opt/kafka/libs/extensions/*
-        - name: KAFKA_LOG4J_OPTS
-          value: -Dlog4j.configuration=file:/etc/kafka/log4j.properties
-        - name: JMX_PORT
-          value: "5555"
+              fieldPath: metadata.labels['topology.kubernetes.io/zone']
+        - name: OUTSIDE_HOST
+          valueFrom:
+            fieldRef:
+              fieldPath: status.hostIP
+        # The NodePort of ../outside-services, 32400 + the pod's index, for up to 10 pods
+        - name: OUTSIDE_PORT
+          value: "3240$(POD_INDEX)"
         ports:
         - name: inside
           containerPort: 9092
+        - name: controller
+          containerPort: 9093
         - name: outside
           containerPort: 9094
-        - name: jmx
-          containerPort: 5555
-        command:
-        - ./bin/kafka-server-start.sh
-        - /etc/kafka/server.properties.$(POD_NAME)
+        args:
+        - /etc/kafka/server.properties
         lifecycle:
           preStop:
             exec:
@@ -87,21 +71,21 @@ spec:
           tcpSocket:
             port: 9092
           timeoutSeconds: 1
+        # File by file: the images declare a volume at /etc/kafka/secrets
         volumeMounts:
         - name: config
-          mountPath: /etc/kafka
+          mountPath: /etc/kafka/server.properties
+          subPath: server.properties
+        - name: config
+          mountPath: /etc/kafka/log4j2.yaml
+          subPath: log4j2.yaml
         - name: data
           mountPath: /var/lib/kafka/data
-        - name: extensions
-          mountPath: /opt/kafka/libs/extensions
       volumes:
-      - name: configmap
+      # The broker reads it only when it starts (README.md)
+      - name: config
         configMap:
           name: broker-config
-      - name: config
-        emptyDir: {}
-      - name: extensions
-        emptyDir: {}
   volumeClaimTemplates:
   - metadata:
       name: data
