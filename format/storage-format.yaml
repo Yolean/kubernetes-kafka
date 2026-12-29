@@ -10,7 +10,7 @@ spec:
     spec:
       initContainers:
       - name: storage-format
-        image: ghcr.io/yolean/kafka:4.4.0-kafka-storage
+        image: ghcr.io/yolean/kafka:4.4.0-kafka-storage@sha256:7d668672df0850d19dcefba30b9a3c94138fdeeae3ae5d5dc84a6e5f49834df0
         env:
         # Stored in each broker's meta.properties. Set your own for each cluster, using kafka-storage.sh random-uuid.
         - name: CLUSTER_ID

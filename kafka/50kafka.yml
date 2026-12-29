@@ -17,13 +17,13 @@ spec:
         app: kafka
       annotations:
     spec:
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: 60
       enableServiceLinks: false
       securityContext:
         fsGroup: 65534
       containers:
       - name: broker
-        image: ghcr.io/yolean/kafka:4.4.0-kafka-server-start
+        image: ghcr.io/yolean/kafka:4.4.0-kafka-server-start@sha256:1de10dfa7289bebc46595191b18b66aea82029cc6ce73548485b1b27354a65d1
         env:
         # The image sets no heap size, and the JVM's default of a quarter of the limit is too small
         - name: JDK_JAVA_OPTIONS

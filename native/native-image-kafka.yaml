@@ -7,4 +7,4 @@ spec:
     spec:
       containers:
       - name: broker
-        image: ghcr.io/yolean/kafka:4.4.0-kafka-server-start-native
+        image: ghcr.io/yolean/kafka:4.4.0-kafka-server-start-native@sha256:65cb6a6bd4c84836a041fbd0628757ddba87dc273f2cb09d6796fba2513d736d

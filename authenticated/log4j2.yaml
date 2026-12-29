@@ -1,0 +1,17 @@
+# At INFO kafka.authorizer.logger has every denial, with principal and resource
+Configuration:
+  Appenders:
+    Console:
+      name: STDOUT
+      PatternLayout:
+        pattern: "[%d] %p %m (%c)%n"
+  Loggers:
+    Root:
+      level: INFO
+      AppenderRef:
+      - ref: STDOUT
+    Logger:
+    - name: kafka.request.logger
+      level: WARN
+    - name: kafka.network.RequestChannel$
+      level: WARN

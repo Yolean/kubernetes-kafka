@@ -7,9 +7,20 @@ spec:
     spec:
       containers:
       - name: broker
+        env:
+        - name: OUTSIDE_HOST
+          $patch: delete
+        - name: OUTSIDE_PORT
+          $patch: delete
         ports:
+        - containerPort: 9092
+          $patch: delete
+        - containerPort: 9094
+          $patch: delete
         - name: internal
           containerPort: 9091
+        - name: client
+          containerPort: 9095
         readinessProbe:
           tcpSocket:
             port: 9091
@@ -21,7 +32,7 @@ spec:
           mountPath: /etc/kafka-tls
           readOnly: true
       - name: tls-reload
-        image: ghcr.io/yolean/kafka:4.4.0-kafka-configs
+        image: ghcr.io/yolean/kafka:4.4.0-kafka-configs@sha256:cb1b130a3f98d9f5c26dba79b2f9ac787bd53af1b1677fb06d7437537a45548d
         command:
         - /bin/bash
         - -ec
@@ -44,9 +55,9 @@ spec:
             wait $!
           done
         env:
-        # Each listener's key store, as the broker's args set it. ../client-sasl adds CLIENT's.
+        # Each listener's key store, as in server.properties
         - name: CONFIGS
-          value: listener.name.internal.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem,listener.name.controller.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem
+          value: listener.name.internal.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem,listener.name.controller.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem,listener.name.client.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem
         - name: RELOAD_INTERVAL_SECONDS
           value: "60"
         - name: KAFKA_HEAP_OPTS
