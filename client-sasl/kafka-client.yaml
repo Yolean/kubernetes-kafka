@@ -5,13 +5,12 @@ metadata:
 spec:
   template:
     spec:
-      initContainers:
-      - name: init-config
-        env:
-        - name: CLIENT_LISTENER
-          value: "true"
       containers:
       - name: broker
         ports:
         - name: client
           containerPort: 9095
+      - name: tls-reload
+        env:
+        - name: CONFIGS
+          value: listener.name.internal.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem,listener.name.controller.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem,listener.name.client.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem

@@ -11,9 +11,14 @@ To quote [@arthurk](https://github.com/Yolean/kubernetes-kafka/issues/82#issueco
 
 ## Getting started
 
-We suggest you `apply -f` manifests in the following order:
- * [namespace](./00-namespace.yml)
- * [./kafka](./kafka/)
+Create the cluster with the sibling that [formats](./kafka/README.md#formatting) its volumes, then go on with the plain base, which never does:
+
+```
+kubectl apply -f 00-namespace.yml
+kubectl -n kafka apply -k kafka-format/
+# When all pods are Ready
+kubectl -n kafka apply -k kafka/
+```
 
 That'll give you client "bootstrap" `bootstrap.kafka.svc.cluster.local:9092`.
 

@@ -5,12 +5,6 @@ metadata:
 spec:
   template:
     spec:
-      initContainers:
-      - name: init-config
-        volumeMounts:
-        - name: tls
-          mountPath: /etc/kafka-tls
-          readOnly: true
       containers:
       - name: broker
         ports:
@@ -20,6 +14,9 @@ spec:
           tcpSocket:
             port: 9091
         volumeMounts:
+        - name: config
+          mountPath: /etc/kafka/internal-client.properties
+          subPath: internal-client.properties
         - name: tls
           mountPath: /etc/kafka-tls
           readOnly: true
@@ -29,7 +26,6 @@ spec:
         - /bin/bash
         - -ec
         - |
-          CONFIGS=$(grep '^listener\.name\.[a-z]*\.ssl\.keystore\.location=' /etc/kafka/server.properties | paste -sd,)
           trap 'exit 0' TERM INT
           LAST=""
           while true; do
@@ -48,6 +44,9 @@ spec:
             wait $!
           done
         env:
+        # Each listener's key store, as the broker's args set it. ../client-sasl adds CLIENT's.
+        - name: CONFIGS
+          value: listener.name.internal.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem,listener.name.controller.ssl.keystore.location=/etc/kafka-tls/tls-combined.pem
         - name: RELOAD_INTERVAL_SECONDS
           value: "60"
         - name: KAFKA_HEAP_OPTS
@@ -60,8 +59,8 @@ spec:
             memory: 250Mi
         volumeMounts:
         - name: config
-          mountPath: /etc/kafka
-          readOnly: true
+          mountPath: /etc/kafka/internal-client.properties
+          subPath: internal-client.properties
         - name: tls
           mountPath: /etc/kafka-tls
           readOnly: true

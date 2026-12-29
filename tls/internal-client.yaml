@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: broker-config
+data:
+  # For admin tools over INTERNAL, inside a broker or tls-reload container
+  internal-client.properties: |-
+    security.protocol=SSL
+    ssl.keystore.type=PEM
+    ssl.keystore.location=/etc/kafka-tls/tls-combined.pem
+    ssl.truststore.type=PEM
+    ssl.truststore.location=/etc/kafka-tls/ca.crt

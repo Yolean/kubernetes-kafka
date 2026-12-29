@@ -3,6 +3,9 @@ kind: StatefulSet
 metadata:
   name: kafka
 spec:
+  # ../../format has OnDelete
+  updateStrategy:
+    type: RollingUpdate
   template:
     spec:
       volumes:
