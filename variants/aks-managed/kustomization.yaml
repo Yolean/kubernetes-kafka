@@ -1,6 +1,5 @@
-bases:
-- ../scale-3-5
 resources:
+- ../scale-3
 - aks-storageclass-broker-managed.yaml
 patchesStrategicMerge:
 - volume-claims.yaml

@@ -1,6 +1,6 @@
 # Authenticated and encrypted
 
-A [kustomize component](https://kubectl.docs.kubernetes.io/guides/config_management/components/) for the brokers in [../kafka](../kafka/), as in [variants/authenticated](../variants/authenticated/):
+A [kustomize component](https://kubectl.docs.kubernetes.io/guides/config_management/components/) for the brokers in [../kafka](../kafka/), as in [variants/scale-3](../variants/scale-3/):
 
 | Listener | Port | For | |
 | --- | --- | --- | --- |
@@ -23,7 +23,7 @@ In a kustomization of your own. For example two settings and the brokers' size, 
 ```yaml
 namespace: kafka
 resources:
-- github.com/Yolean/kubernetes-kafka/variants/authenticated/?ref=REF
+- github.com/Yolean/kubernetes-kafka/variants/scale-3/?ref=REF
 patches:
 - path: size.yaml
 - target:
@@ -41,13 +41,13 @@ patches:
       value: --override=super.users=User:CN=kafka-broker;User:admin
 ```
 
-For one broker, use [variants/authenticated-scale-1](../variants/authenticated-scale-1/).
+For one broker, use [variants/scale-1](../variants/scale-1/).
 
 ## One broker on the native image
 
-[variants/authenticated-scale-1-native](../variants/authenticated-scale-1-native/), for local clusters. Listeners, logins and ACLs are the same. What differs:
+[variants/scale-1-native](../variants/scale-1-native/), for local clusters. Listeners, logins and ACLs are the same. What differs:
 
-- The native broker takes no `--override`, so [scale-1-native](./scale-1-native/) has a `server.properties` of its own. Keep it in step with the one here. `super.users` is the env `SUPER_USERS` of the broker container.
+- The native broker takes no `--override`, so the variant has a `server.properties` of its own. Keep it in step with the one here. `super.users` is the env `SUPER_USERS` of the broker container.
 - Its image has no Kafka tools. Run them in the container `tls-reload`.
 - It starts in about 2 seconds instead of 6, and holds about 200 MiB instead of 340. Encrypted traffic is slower, about 8 MB/s written instead of 32 with one producer, as the image doesn't use the CPU's AES instructions.
 

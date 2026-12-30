@@ -1,5 +1,0 @@
-# ../scale-3-5, and the storage format of ../../format. See ../../kafka/README.md, Formatting.
-resources:
-- ../scale-3-5
-components:
-- ../../format

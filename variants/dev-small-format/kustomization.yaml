@@ -1,5 +1,0 @@
-# ../dev-small, and the storage format of ../../format. See ../../kafka/README.md, Formatting.
-resources:
-- ../dev-small
-components:
-- ../../format

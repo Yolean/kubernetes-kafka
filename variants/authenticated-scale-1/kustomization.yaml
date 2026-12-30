@@ -1,5 +1,0 @@
-resources:
-- ../../kafka
-components:
-- ../../authenticated
-- ../../scale-1

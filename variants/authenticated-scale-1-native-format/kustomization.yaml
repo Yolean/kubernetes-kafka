@@ -1,5 +1,0 @@
-# ../authenticated-scale-1-native, and the storage format of ../../format. See ../../kafka/README.md, Formatting.
-resources:
-- ../authenticated-scale-1-native
-components:
-- ../../format

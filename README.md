@@ -31,7 +31,7 @@ If you begin to rely on this kafka setup we recommend you fork, for example to e
 
 With the introduction of [app customization](https://kubectl.docs.kubernetes.io/pages/app_customization/introduction.html) in `kubectl` 1.14 there's an alternative to forks. We as a community can maintain a set of overlays.
 
-See the [variants](./variants) folder for different overlays. For example to scale to 1 kafka broker try `kubectl apply -k variants/scale-1/`.
+See the [variants](./variants) folder for different overlays. Each is [authenticated](./authenticated/README.md): three brokers in `variants/scale-3/`, or one in `variants/scale-1/`.
 Variants also include examples of how to configure volumes for GKE, AWS and AKS with different storage classes.
 
 ### Quickstart

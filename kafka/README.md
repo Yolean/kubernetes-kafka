@@ -33,7 +33,7 @@ patches:
       value: --override=num.partitions=6
 ```
 
-The variants [scale-1](../variants/scale-1/), [scale-2](../variants/scale-2/) and [dev-small](../variants/dev-small/), append theirs the same way, so they work with the JVM image only. [../native](../native/) takes the base, or a file of your own. A kustomization's own `patches` apply after its `components`, so yours come last.
+The component [../scale-1](../scale-1/), as in [variants/scale-1](../variants/scale-1/), appends its own the same way, so it works with the JVM image only. [../native](../native/) takes the base, or a file of your own. A kustomization's own `patches` apply after its `components`, so yours come last.
 
 The `test` stops the build if container 0 isn't the broker. A strategic merge patch moves the containers it names to the front, so one that adds a container must list `- name: broker` first.
 
@@ -45,13 +45,13 @@ Earlier refs read the ConfigMap `broker-config-overrides`. It is no longer read,
 
 ## Formatting
 
-A KRaft broker needs a formatted log directory: `meta.properties` with the cluster's id and the broker's `node.id`. The plain base and variants don't format: a broker with an empty volume stops with `No readable meta.properties files found`, and restarts until someone acts. [../format](../format/) is a component that adds the init container `storage-format`, which runs `kafka-storage format --ignore-formatted` on `server.properties` and so formats an empty volume and leaves a formatted one as it is.
+A KRaft broker needs a formatted log directory: `meta.properties` with the cluster's id and the broker's `node.id`. The bases and variants without `-format` don't format: a broker with an empty volume stops with `No readable meta.properties files found`, and restarts until someone acts. [../format](../format/) is a component that adds the init container `storage-format`, which runs `kafka-storage format --ignore-formatted` on `server.properties` and so formats an empty volume and leaves a formatted one as it is.
 
 Every base and variant has a `-format` sibling with the component: [../kafka-format](../kafka-format/), [../native-format](../native-format/), and `variants/*-format`. To create a cluster:
 
 1. Set `CLUSTER_ID` on `storage-format` to your own, from `kafka-storage.sh random-uuid`.
 2. Apply the `-format` sibling, and wait for the quorum.
-3. Apply the plain variant. Removing the init container changes the pod template, so the brokers restart once, one at a time.
+3. Apply the variant without `-format`. Removing the init container changes the pod template, so the brokers restart once, one at a time.
 
 `storage-format` reads `server.properties` only, not `--override` args: `log.dirs`, `node.id` and `process.roles` must be in the file. So must `controller.quorum.voters` with more than three brokers, as format refuses a `node.id` that isn't among the voters.
 
@@ -63,7 +63,7 @@ Only while the other brokers are up and in sync, as the broker rejoins the quoru
 
 1. Apply the `-format` sibling, with the cluster's own `CLUSTER_ID`.
 2. Delete that broker's pod. Wait until `kafka-topics.sh --describe --under-replicated-partitions` lists nothing.
-3. Apply the plain variant. Only that pod restarts, as the others already run its template.
+3. Apply the variant without `-format`. Only that pod restarts, as the others already run its template.
 
 ### Staying on the `-format` sibling
 

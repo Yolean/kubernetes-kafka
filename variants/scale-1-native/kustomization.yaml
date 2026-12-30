@@ -1,7 +1,7 @@
-# One broker on the native image, after ../../authenticated, for local clusters. The image has no Kafka
+# ../scale-3 with one broker on the native image, for local clusters. The image has no Kafka
 # tools: run them in the container tls-reload, which has the broker's certificate too.
-apiVersion: kustomize.config.k8s.io/v1alpha1
-kind: Component
+resources:
+- ../scale-3
 configMapGenerator:
 - name: broker-config
   behavior: merge

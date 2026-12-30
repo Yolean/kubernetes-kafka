@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Creates ../variants/authenticated in namespace kafka, as ../kafka/README.md says, and checks what
+# Creates ../variants/scale-3 in namespace kafka, as ../kafka/README.md says, and checks what
 # README.md says about it. For a throwaway cluster that has cert-manager: it deletes a broker's disk.
 #
-#   test.sh <kubectl context> [kustomization, default ../variants/authenticated]
+#   test.sh <kubectl context> [kustomization, default ../variants/scale-3]
 #
 # The kustomization needs a sibling with the suffix -format. Prints ok or FAIL per check.
 set -euo pipefail
 CONTEXT=${1:?kubectl context}; HERE=$(cd "$(dirname "$0")" && pwd)
-PLAIN=${2:-$HERE/../variants/authenticated}; PLAIN=${PLAIN%/}
+VARIANT=${2:-$HERE/../variants/scale-3}; VARIANT=${VARIANT%/}
 OUT=$(mktemp); trap 'rm -f "$OUT"' EXIT
 k() { kubectl --context="$CONTEXT" -n kafka "$@"; }
 check() { if [ "$2" = 0 ]; then echo "ok    $1"; else echo "FAIL  $1"; echo "$1" >> "$OUT"; fi; }
@@ -17,11 +17,11 @@ admin() { local tool=$1; shift; k exec kafka-0 -c tls-reload -- bash -c "/opt/ka
 in_sync() { local out; for _ in $(seq 60); do out=$(admin kafka-topics.sh --describe --under-replicated-partitions) && [ -z "$(grep Topic: <<< "$out")" ] && return 0; sleep 3; done; return 1; }
 
 kubectl --context="$CONTEXT" create namespace kafka --dry-run=client -o yaml | kubectl --context="$CONTEXT" apply -f - > /dev/null
-k apply -k "$PLAIN-format" > /dev/null
+k apply -k "$VARIANT-format" > /dev/null
 n=$(k get statefulset kafka -o jsonpath='{.spec.replicas}')
 for _ in $(seq 60); do [ "$(k get pods -l app=kafka -o name | wc -l)" != "$n" ] || break; sleep 1; done
 k wait --for=condition=Ready pod -l app=kafka --timeout=300s > /dev/null; check "$n brokers start from the -format sibling" $?
-k apply -k "$PLAIN" > /dev/null; k rollout status statefulset/kafka --timeout=300s > /dev/null; check "they restart on the plain variant" $?
+k apply -k "$VARIANT" > /dev/null; k rollout status statefulset/kafka --timeout=300s > /dev/null; check "they restart on the variant without -format" $?
 [ -z "$(k get statefulset kafka -o jsonpath='{.spec.template.spec.initContainers}')" ]; check "which has no init container" $?
 voters=$(k exec kafka-0 -c tls-reload -- bash -c "/opt/kafka/bin/kafka-metadata-quorum.sh --bootstrap-controller \$(hostname -f):9093 $ADMIN describe --status" | grep -c '"id"\|CurrentVoters') || true
 [ "$voters" -ge 1 ]; check "the quorum answers over CONTROLLER with the broker certificate" $?
@@ -71,9 +71,9 @@ if [ "$n" -gt 2 ]; then
   stopped=1; for _ in $(seq 40); do k logs kafka-1 -c broker 2> /dev/null | grep -q 'No readable meta.properties' && { stopped=0; break; }; sleep 3; done
   check "a broker with an empty disk stops" $stopped
   before=$(k get pods kafka-0 kafka-2 -o jsonpath='{.items[*].metadata.uid}')
-  k apply -k "$PLAIN-format" > /dev/null; k delete pod kafka-1 > /dev/null; sleep 5
+  k apply -k "$VARIANT-format" > /dev/null; k delete pod kafka-1 > /dev/null; sleep 5
   k wait --for=condition=Ready pod/kafka-1 --timeout=180s > /dev/null; in_sync; check "-format brings it back in sync" $?
-  k apply -k "$PLAIN" > /dev/null; k rollout status statefulset/kafka --timeout=300s > /dev/null; in_sync; check "and the plain variant after it" $?
+  k apply -k "$VARIANT" > /dev/null; k rollout status statefulset/kafka --timeout=300s > /dev/null; in_sync; check "and the variant without -format after it" $?
   [ "$before" = "$(k get pods kafka-0 kafka-2 -o jsonpath='{.items[*].metadata.uid}')" ]; check "without a restart of the other brokers" $?
 fi
 [ ! -s "$OUT" ] && echo "all ok" || { echo "some checks failed"; exit 1; }
