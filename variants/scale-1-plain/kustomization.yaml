@@ -1,0 +1,34 @@
+# ../scale-1 with a listener PLAINTEXT on 9092 beside the authenticated ones, on the JVM
+# image, for local clusters whose clients haven't moved to logins yet. See ../../authenticated/README.md,
+# A plaintext listener beside them.
+resources:
+- ../scale-1
+patches:
+- path: plaintext.yaml
+- target:
+    kind: StatefulSet
+    name: kafka
+  patch: |-
+    - op: test
+      path: /spec/template/spec/containers/0/name
+      value: broker
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override=listeners=CONTROLLER://:9093,INTERNAL://:9091,CLIENT://:9095,PLAINTEXT://:9092
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override=advertised.listeners=INTERNAL://:9091,CLIENT://:9095,PLAINTEXT://:9092
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override=listener.security.protocol.map=CONTROLLER:SSL,INTERNAL:SSL,CLIENT:SASL_SSL,PLAINTEXT:PLAINTEXT
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --override=super.users=${env:SUPER_USERS};User:ANONYMOUS
+- target:
+    kind: NetworkPolicy
+    name: kafka
+  patch: |-
+    - op: add
+      path: /spec/ingress/0/ports/-
+      value:
+        port: 9092

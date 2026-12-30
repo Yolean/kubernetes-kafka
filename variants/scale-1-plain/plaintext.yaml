@@ -1,0 +1,34 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+spec:
+  template:
+    spec:
+      containers:
+      - name: broker
+        env:
+        # As ../scale-1-native's, so that a patch which sets it works on both images
+        - name: SUPER_USERS
+          value: User:CN=kafka-broker
+        ports:
+        - name: plaintext
+          containerPort: 9092
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bootstrap
+spec:
+  ports:
+  - name: plaintext
+    port: 9092
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+spec:
+  ports:
+  - name: plaintext
+    port: 9092

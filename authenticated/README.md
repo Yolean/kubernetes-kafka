@@ -51,6 +51,18 @@ For one broker, use [variants/scale-1](../variants/scale-1/).
 - Its image has no Kafka tools. Run them in the container `tls-reload`.
 - It starts in about 2 seconds instead of 6, and holds about 200 MiB instead of 340. Encrypted traffic is slower, about 8 MB/s written instead of 32 with one producer, as the image doesn't use the CPU's AES instructions.
 
+## A plaintext listener beside them
+
+[variants/scale-1-plain](../variants/scale-1-plain/), for a local cluster whose clients don't all log in yet. It is [variants/scale-1](../variants/scale-1/) and a listener more, on the JVM image:
+
+| Listener | Port | For | |
+| --- | --- | --- | --- |
+| `PLAINTEXT` | 9092 | clients without a login | no TLS, as `User:ANONYMOUS` |
+
+- `User:ANONYMOUS` is a super user, so any client that reaches 9092 can do anything. The other listeners are as above.
+- `super.users` is the env `SUPER_USERS` of the broker container, as on the native variant, with `User:ANONYMOUS` appended.
+- Applying [variants/scale-1](../variants/scale-1/), or [variants/scale-1-native](../variants/scale-1-native/), to the same cluster removes the listener. The brokers restart and keep their data.
+
 ## Admin tools
 
 Over `INTERNAL`, inside a broker container, or `-c tls-reload` when the broker is native:
